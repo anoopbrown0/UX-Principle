@@ -55,7 +55,7 @@ export function ChapterSection({
       </div>
 
       {/* Clean, Balanced 3-Column Poster Grid */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 lg:gap-7 xl:gap-8">
         {laws.map((law, index) => (
           <LawCard
             key={law.id}

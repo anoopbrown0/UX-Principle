@@ -76,7 +76,7 @@ export function LawCard({ law, isLearned, isDark, index, onOpen }: LawCardProps)
           onOpen(law.id);
         }
       }}
-      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-white/[0.11] bg-gradient-to-b from-white to-[#FAFAFA] dark:from-[#181D2B]/95 dark:to-[#131723]/95 p-5 shadow-[0_2px_10px_-6px_rgba(13,14,17,0.08)] dark:shadow-[0_12px_32px_-16px_rgba(0,0,0,0.55)] backdrop-blur-xs transition-colors duration-200 hover:border-zinc-300 dark:hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
+      className="group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-white/[0.11] bg-gradient-to-b from-white to-[#FAFAFA] dark:from-[#181D2B]/95 dark:to-[#131723]/95 p-5 lg:p-6 xl:p-7 shadow-[0_2px_10px_-6px_rgba(13,14,17,0.08)] dark:shadow-[0_12px_32px_-16px_rgba(0,0,0,0.55)] backdrop-blur-xs transition-colors duration-200 hover:border-zinc-300 dark:hover:border-white/[0.24] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
     >
       {/* Pointer-following clean ambient gradient glow */}
       <motion.div
@@ -96,7 +96,7 @@ export function LawCard({ law, isLearned, isDark, index, onOpen }: LawCardProps)
         <LawVisual lawId={law.id} chapterId={law.chapterId} isDark={isDark} />
 
         {/* Unboxed Index & Category Metadata */}
-        <div className="mt-4 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-slate-400">
+        <div className="mt-4 lg:mt-5 flex items-center justify-between gap-2 text-xs lg:text-[13px] text-zinc-500 dark:text-slate-400">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-mono font-medium text-zinc-400 dark:text-slate-500 tabular-nums">
               {law.number}
@@ -114,16 +114,16 @@ export function LawCard({ law, isLearned, isDark, index, onOpen }: LawCardProps)
         </div>
 
         {/* Bold Law Title & Concise Info */}
-        <h3 className="mt-2 font-display text-xl font-bold tracking-[-0.02em] text-[#0D0E11] dark:text-white group-hover:text-[#2554FF] dark:group-hover:text-[#86A4FF] transition-colors">
+        <h3 className="mt-2 font-display text-xl lg:text-[1.35rem] xl:text-2xl font-bold tracking-[-0.02em] text-[#0D0E11] dark:text-white group-hover:text-[#2554FF] dark:group-hover:text-[#86A4FF] transition-colors">
           {law.name}
         </h3>
-        <p className="mt-1.5 text-sm leading-relaxed text-zinc-600 dark:text-slate-300 dark:tracking-[0.01em]">
+        <p className="mt-1.5 lg:mt-2 text-sm lg:text-[15px] leading-relaxed text-zinc-600 dark:text-slate-300 dark:tracking-[0.01em]">
           {law.oneLiner}
         </p>
       </div>
 
       {/* Quiet Website Example Cue */}
-      <div className="relative z-10 mt-5 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-white/10 pt-3.5 text-xs">
+      <div className="relative z-10 mt-5 lg:mt-6 flex items-center justify-between gap-2 border-t border-zinc-100 dark:border-white/10 pt-3.5 lg:pt-4 text-xs lg:text-[13px]">
         <span className="text-zinc-500 dark:text-slate-400 truncate">
           Example:{' '}
           <span className="font-medium text-zinc-800 dark:text-slate-100">

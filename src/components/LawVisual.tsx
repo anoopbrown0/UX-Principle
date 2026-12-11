@@ -499,7 +499,7 @@ export function LawVisual({ lawId, chapterId, isDark = false }: LawVisualProps) 
 
   return (
     <div
-      className={`relative flex h-36 w-full items-center justify-center overflow-hidden rounded-xl border border-black/[0.04] dark:border-white/[0.06] transition-all duration-300 ${palette.gradientClass}`}
+      className={`relative flex h-36 lg:h-44 xl:h-48 w-full items-center justify-center overflow-hidden rounded-xl border border-black/[0.04] dark:border-white/[0.06] transition-all duration-300 ${palette.gradientClass}`}
     >
       {/* Subtle diagonal satin light sheen on hover */}
       <div

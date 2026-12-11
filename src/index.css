@@ -5,6 +5,7 @@
   --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-clock: "Poppins", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 @layer base {
