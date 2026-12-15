@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, type PanInfo } from 'motion/react';
 import { ExternalLink, Instagram } from 'lucide-react';
 
@@ -17,6 +17,14 @@ export function HeroCameoDeck({
   const [normanImgFailed, setNormanImgFailed] = useState(false);
   const [anoopImgFailed, setAnoopImgFailed] = useState(false);
   const [wasDragged, setWasDragged] = useState(false);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setActiveCard((prev) => (prev === 'norman' ? 'anoop' : 'norman'));
+    }, 60_000);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeCard]);
 
   const toggleCard = () => {
     setActiveCard((prev) => (prev === 'norman' ? 'anoop' : 'norman'));

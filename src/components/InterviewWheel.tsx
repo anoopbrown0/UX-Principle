@@ -1159,21 +1159,23 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
       {/* Bottom Controls Directly Under the Cards: Spin Button + Update Button + Sound Toggle */}
       <div className="mt-1 flex flex-col items-center">
         <div className="flex flex-wrap items-center justify-center gap-3">
-          {/* Manual Update / Refresh Daily Questions Button */}
+          {/* Manual Update / Refresh Daily Questions Button (icon-only on mobile, icon + label on desktop) */}
           <motion.button
             type="button"
             whileTap={{ scale: 0.96 }}
             onClick={handleManualUpdateQuestions}
             disabled={isSpinning}
-            className="inline-flex items-center gap-2 rounded-full border border-slate-900/[0.12] dark:border-white/14 bg-white/95 dark:bg-[#171D2E] shadow-[0_3px_10px_-4px_rgba(15,23,42,0.12)] dark:shadow-none px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-900/[0.22] dark:hover:border-white/28 hover:bg-white dark:hover:bg-[#171D2E] hover:text-[#0D0E11] dark:hover:text-white transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
+            aria-label="Update questions"
+            title="Update questions"
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-slate-900/[0.12] dark:border-white/14 bg-white/95 dark:bg-[#171D2E] shadow-[0_3px_10px_-4px_rgba(15,23,42,0.12)] dark:shadow-none p-2.5 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:border-slate-900/[0.22] dark:hover:border-white/28 hover:bg-white dark:hover:bg-[#171D2E] hover:text-[#0D0E11] dark:hover:text-white transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 transition-transform duration-500 ${
+              className={`h-4 w-4 sm:h-3.5 sm:w-3.5 transition-transform duration-500 ${
                 isUpdatingDeck ? 'rotate-180' : ''
               }`}
               aria-hidden="true"
             />
-            <span>Update</span>
+            <span className="hidden sm:inline">Update</span>
           </motion.button>
 
           {/* Primary Signature Coral "Spin" Button Positioned at Card Bottom */}
