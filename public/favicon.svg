@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect
+    x="2"
+    y="2"
+    width="60"
+    height="60"
+    rx="15"
+    fill="#0D0E11"
+    stroke="#2A303E"
+    stroke-width="1.5"
+  />
+  <!-- U -->
+  <path
+    d="M14.5 18.5V30C14.5 34.1421 17.634 37.5 21.5 37.5C25.366 37.5 28.5 34.1421 28.5 30V18.5"
+    stroke="#FFFFFF"
+    stroke-width="4.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- X -->
+  <path
+    d="M36 18.5L49.5 37M49.5 18.5L36 37"
+    stroke="#FFFFFF"
+    stroke-width="4.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Signature Cobalt Principle Rule -->
+  <rect x="12" y="44.5" width="40" height="4.5" rx="2.25" fill="#2554FF" />
+</svg>
