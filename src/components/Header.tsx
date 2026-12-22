@@ -2,6 +2,7 @@ import React from 'react';
 import { motion, useScroll, useSpring, AnimatePresence } from 'motion/react';
 import { Moon, Sun } from 'lucide-react';
 import type { ChapterId } from '../data/lawsData';
+import { BrandLogo } from './BrandLogo';
 
 export type CategoryFilter = 'all' | ChapterId;
 export type AppSection = 'scan' | 'principles' | 'interviews';
@@ -44,13 +45,14 @@ export function Header({
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-200/70 dark:border-white/10 bg-white/75 dark:bg-[#0E1426]/78 backdrop-blur-lg transition-colors duration-200">
       <div className="mx-auto flex h-16 max-w-[1200px] lg:max-w-[1440px] xl:max-w-[1580px] items-center justify-between gap-3 sm:gap-8 px-4 sm:px-6 lg:px-10 xl:px-12">
-        {/* Zone 1: Single-line Brand Wordmark */}
+        {/* Zone 1: Minimal Brand Mark & Single-line Wordmark */}
         <button
           type="button"
           onClick={onResetHome}
-          className="font-display text-base sm:text-lg font-bold tracking-[-0.03em] text-[#0D0E11] dark:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0F131D] rounded"
+          aria-label="UX Principle"
+          className="inline-flex items-center whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0F131D] rounded-lg"
         >
-          UX Principle
+          <BrandLogo className="text-lg sm:text-[21px]" />
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}

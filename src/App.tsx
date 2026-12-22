@@ -34,25 +34,15 @@ import { Footer } from './components/Footer';
 const STORAGE_KEY = 'laws_of_ux_learned_v1';
 const THEME_KEY = 'laws_of_ux_theme_v1';
 
-type LibraryCollection = 'all' | 'foundational' | 'laws' | 'human-ai';
+type LibraryCollection = 'foundational' | 'laws' | 'human-ai';
 type AiCategoryFilter = 'all' | AiCategoryId;
-
-const TOTAL_LIBRARY_COUNT =
-  FOUNDATIONAL_PILLARS.length + UX_LAWS.length + AI_TOPICS.length;
-
-const MOBILE_MEDIA_QUERY = '(max-width: 639px)';
-
-function getDefaultCollection(): LibraryCollection {
-  if (typeof window === 'undefined') return 'all';
-  return window.matchMedia(MOBILE_MEDIA_QUERY).matches ? 'foundational' : 'all';
-}
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>('scan');
   const [scanResetSignal, setScanResetSignal] = useState(0);
   const [isScanIdle, setIsScanIdle] = useState(true);
   const [activeCollection, setActiveCollection] =
-    useState<LibraryCollection>(getDefaultCollection);
+    useState<LibraryCollection>('foundational');
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('all');
   const [selectedAiCategory, setSelectedAiCategory] =
@@ -103,20 +93,6 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [learnedIds]);
-
-  useEffect(() => {
-    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
-    const handleViewportChange = (event: MediaQueryListEvent) => {
-      if (event.matches) {
-        setActiveCollection((prev) => (prev === 'all' ? 'foundational' : prev));
-      }
-    };
-    if (mql.matches) {
-      setActiveCollection((prev) => (prev === 'all' ? 'foundational' : prev));
-    }
-    mql.addEventListener('change', handleViewportChange);
-    return () => mql.removeEventListener('change', handleViewportChange);
-  }, []);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -209,7 +185,7 @@ export default function App() {
   const handleResetHome = () => {
     setActiveSection('scan');
     setScanResetSignal((prev) => prev + 1);
-    setActiveCollection(getDefaultCollection());
+    setActiveCollection('foundational');
     setSelectedCategory('all');
     setSelectedAiCategory('all');
     setSearchQuery('');
@@ -218,15 +194,10 @@ export default function App() {
 
   const handleExplorePrinciples = (initialQuery?: string) => {
     setActiveSection('principles');
-    if (initialQuery && initialQuery.trim()) {
-      setActiveCollection('all');
-      setSelectedCategory('all');
-      setSelectedAiCategory('all');
-      setSearchQuery(initialQuery.trim());
-    } else {
-      setSearchQuery('');
-      setActiveCollection(getDefaultCollection());
-    }
+    setActiveCollection('foundational');
+    setSelectedCategory('all');
+    setSelectedAiCategory('all');
+    setSearchQuery(initialQuery?.trim() ?? '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -245,7 +216,6 @@ export default function App() {
     label: string;
     count: number;
   }[] = [
-    { id: 'all', label: 'All', count: TOTAL_LIBRARY_COUNT },
     {
       id: 'foundational',
       label: 'Foundational Pillars',
@@ -281,11 +251,11 @@ export default function App() {
     })),
   ];
 
+  const isSearchingLibrary = normalizedQuery.length > 0;
   const showFoundational =
-    activeCollection === 'all' || activeCollection === 'foundational';
-  const showLaws = activeCollection === 'all' || activeCollection === 'laws';
-  const showHumanAi =
-    activeCollection === 'all' || activeCollection === 'human-ai';
+    isSearchingLibrary || activeCollection === 'foundational';
+  const showLaws = isSearchingLibrary || activeCollection === 'laws';
+  const showHumanAi = isSearchingLibrary || activeCollection === 'human-ai';
 
   const totalVisibleMatches =
     (showFoundational ? filteredPillars.length : 0) +
@@ -304,7 +274,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen canvas-gradient-backdrop text-[#0D0E11] dark:text-[#F4F6FA] transition-colors duration-200">
+      <div className="flex min-h-screen flex-col canvas-gradient-backdrop text-[#0D0E11] dark:text-[#F4F6FA] transition-colors duration-200">
         <Header
           activeSection={activeSection}
           theme={theme}
@@ -314,9 +284,9 @@ export default function App() {
         />
 
         <main
-          className={`mx-auto max-w-[1200px] lg:max-w-[1440px] xl:max-w-[1580px] px-4 sm:px-6 lg:px-10 xl:px-12 ${
+          className={`mx-auto w-full flex-1 max-w-[1200px] lg:max-w-[1440px] xl:max-w-[1580px] px-4 sm:px-6 lg:px-10 xl:px-12 ${
             activeSection === 'scan' && isScanIdle
-              ? 'pt-4 pb-6'
+              ? 'pt-4 pb-2'
               : 'pt-10 pb-20 sm:pt-14'
           }`}
         >
@@ -374,7 +344,7 @@ export default function App() {
                         }}
                         className="mt-4 max-w-2xl text-base leading-relaxed text-zinc-600 dark:text-slate-300 sm:text-lg"
                       >
-                        The complete interactive UX reference: 7 foundational pillars, 30 psychology-backed UX laws with live website examples, and 39 Human–AI interaction principles.
+                        A UX principle is a proven guideline that helps designers reduce friction and create clear, intuitive digital experiences.
                       </motion.p>
                     </div>
 
@@ -385,7 +355,7 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Primary Library Switcher + Instant Search + Explored Counter */}
+                  {/* Primary Library Switcher + Instant Search */}
                   <div className="mt-8 flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
                     <div
                       role="tablist"
@@ -393,7 +363,8 @@ export default function App() {
                       className="relative flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-x-contain touch-pan-x sm:flex-wrap sm:overflow-visible sm:overscroll-auto rounded-xl bg-[#EAEAE6] dark:bg-[#171C29]/90 border border-transparent dark:border-white/12 p-1.5 backdrop-blur-sm transition-colors duration-200"
                     >
                       {collectionOptions.map((option) => {
-                        const active = activeCollection === option.id;
+                        const active =
+                          !isSearchingLibrary && activeCollection === option.id;
                         return (
                           <button
                             key={option.id}
@@ -402,6 +373,7 @@ export default function App() {
                             type="button"
                             onClick={(e) => {
                               setActiveCollection(option.id);
+                              if (isSearchingLibrary) setSearchQuery('');
                               if (window.innerWidth < 640) {
                                 e.currentTarget.scrollIntoView({
                                   behavior: 'smooth',
@@ -411,8 +383,6 @@ export default function App() {
                               }
                             }}
                             className={`relative rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] ${
-                              option.id === 'all' ? 'hidden sm:inline-flex' : ''
-                            } ${
                               active
                                 ? 'text-white dark:text-[#0D0E11]'
                                 : 'text-zinc-600 dark:text-zinc-400 hover:text-[#0D0E11] dark:hover:text-white'
@@ -473,10 +443,6 @@ export default function App() {
                           </button>
                         )}
                       </div>
-
-                      <div className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
-                        {learnedIds.length} of {TOTAL_LIBRARY_COUNT} explored
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -494,7 +460,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSearchQuery('');
-                        setActiveCollection(getDefaultCollection());
+                        setActiveCollection('foundational');
                         setSelectedCategory('all');
                         setSelectedAiCategory('all');
                       }}
@@ -678,14 +644,11 @@ export default function App() {
           </AnimatePresence>
         </main>
 
-        {!(activeSection === 'scan' && isScanIdle) && (
-          <Footer
-            learnedCount={learnedIds.length}
-            totalCount={TOTAL_LIBRARY_COUNT}
-            onSelectSection={handleSelectSection}
-            onResetProgress={() => setLearnedIds([])}
-          />
-        )}
+        <Footer
+          compact={activeSection === 'scan' && isScanIdle}
+          onSelectSection={handleSelectSection}
+          onOpenFounder={() => setFounderModalOpen(true)}
+        />
 
         <LawDetailModal
           law={selectedLaw}
