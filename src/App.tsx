@@ -28,6 +28,7 @@ import { DonNormanModal } from './components/DonNormanModal';
 import { FounderModal } from './components/FounderModal';
 import { HeroCameoDeck } from './components/HeroCameoDeck';
 import { InterviewSection } from './components/InterviewSection';
+import { UXScannerHome } from './components/UXScannerHome';
 import { Footer } from './components/Footer';
 
 const STORAGE_KEY = 'laws_of_ux_learned_v1';
@@ -39,10 +40,19 @@ type AiCategoryFilter = 'all' | AiCategoryId;
 const TOTAL_LIBRARY_COUNT =
   FOUNDATIONAL_PILLARS.length + UX_LAWS.length + AI_TOPICS.length;
 
+const MOBILE_MEDIA_QUERY = '(max-width: 639px)';
+
+function getDefaultCollection(): LibraryCollection {
+  if (typeof window === 'undefined') return 'all';
+  return window.matchMedia(MOBILE_MEDIA_QUERY).matches ? 'foundational' : 'all';
+}
+
 export default function App() {
-  const [activeSection, setActiveSection] = useState<AppSection>('principles');
+  const [activeSection, setActiveSection] = useState<AppSection>('scan');
+  const [scanResetSignal, setScanResetSignal] = useState(0);
+  const [isScanIdle, setIsScanIdle] = useState(true);
   const [activeCollection, setActiveCollection] =
-    useState<LibraryCollection>('all');
+    useState<LibraryCollection>(getDefaultCollection);
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('all');
   const [selectedAiCategory, setSelectedAiCategory] =
@@ -93,6 +103,20 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [learnedIds]);
+
+  useEffect(() => {
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const handleViewportChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setActiveCollection((prev) => (prev === 'all' ? 'foundational' : prev));
+      }
+    };
+    if (mql.matches) {
+      setActiveCollection((prev) => (prev === 'all' ? 'foundational' : prev));
+    }
+    mql.addEventListener('change', handleViewportChange);
+    return () => mql.removeEventListener('change', handleViewportChange);
+  }, []);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -183,11 +207,26 @@ export default function App() {
   };
 
   const handleResetHome = () => {
-    setActiveSection('principles');
-    setActiveCollection('all');
+    setActiveSection('scan');
+    setScanResetSignal((prev) => prev + 1);
+    setActiveCollection(getDefaultCollection());
     setSelectedCategory('all');
     setSelectedAiCategory('all');
     setSearchQuery('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExplorePrinciples = (initialQuery?: string) => {
+    setActiveSection('principles');
+    if (initialQuery && initialQuery.trim()) {
+      setActiveCollection('all');
+      setSelectedCategory('all');
+      setSelectedAiCategory('all');
+      setSearchQuery(initialQuery.trim());
+    } else {
+      setSearchQuery('');
+      setActiveCollection(getDefaultCollection());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -274,9 +313,34 @@ export default function App() {
           onToggleTheme={handleToggleTheme}
         />
 
-        <main className="mx-auto max-w-[1200px] lg:max-w-[1440px] xl:max-w-[1580px] px-4 pt-12 pb-20 sm:px-6 sm:pt-16 lg:px-10 xl:px-12">
+        <main
+          className={`mx-auto max-w-[1200px] lg:max-w-[1440px] xl:max-w-[1580px] px-4 sm:px-6 lg:px-10 xl:px-12 ${
+            activeSection === 'scan' && isScanIdle
+              ? 'pt-4 pb-6'
+              : 'pt-10 pb-20 sm:pt-14'
+          }`}
+        >
           <AnimatePresence mode="wait">
-            {activeSection === 'principles' ? (
+            {activeSection === 'scan' ? (
+              <motion.div
+                key="section-scan"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
+                <UXScannerHome
+                  onOpenLaw={setSelectedLawId}
+                  onOpenPillar={handleOpenPillar}
+                  onOpenAiTopic={handleOpenAiTopic}
+                  onExplorePrinciples={handleExplorePrinciples}
+                  onPhaseChange={(nextPhase) =>
+                    setIsScanIdle(nextPhase === 'idle')
+                  }
+                  resetSignal={scanResetSignal}
+                />
+              </motion.div>
+            ) : activeSection === 'principles' ? (
               <motion.div
                 key="section-principles"
                 initial={{ opacity: 0, y: 8 }}
@@ -326,7 +390,7 @@ export default function App() {
                     <div
                       role="tablist"
                       aria-label="Filter reference collections"
-                      className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#EAEAE6] dark:bg-[#171C29]/90 border border-transparent dark:border-white/12 p-1.5 backdrop-blur-sm transition-colors duration-200"
+                      className="relative flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar overscroll-x-contain touch-pan-x sm:flex-wrap sm:overflow-visible sm:overscroll-auto rounded-xl bg-[#EAEAE6] dark:bg-[#171C29]/90 border border-transparent dark:border-white/12 p-1.5 backdrop-blur-sm transition-colors duration-200"
                     >
                       {collectionOptions.map((option) => {
                         const active = activeCollection === option.id;
@@ -336,8 +400,19 @@ export default function App() {
                             role="tab"
                             aria-selected={active}
                             type="button"
-                            onClick={() => setActiveCollection(option.id)}
+                            onClick={(e) => {
+                              setActiveCollection(option.id);
+                              if (window.innerWidth < 640) {
+                                e.currentTarget.scrollIntoView({
+                                  behavior: 'smooth',
+                                  inline: 'center',
+                                  block: 'nearest',
+                                });
+                              }
+                            }}
                             className={`relative rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] ${
+                              option.id === 'all' ? 'hidden sm:inline-flex' : ''
+                            } ${
                               active
                                 ? 'text-white dark:text-[#0D0E11]'
                                 : 'text-zinc-600 dark:text-zinc-400 hover:text-[#0D0E11] dark:hover:text-white'
@@ -369,6 +444,7 @@ export default function App() {
                           </button>
                         );
                       })}
+                      <span aria-hidden="true" className="w-px shrink-0 sm:hidden" />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 sm:gap-4">
@@ -418,7 +494,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setSearchQuery('');
-                        setActiveCollection('all');
+                        setActiveCollection(getDefaultCollection());
                         setSelectedCategory('all');
                         setSelectedAiCategory('all');
                       }}
@@ -602,12 +678,14 @@ export default function App() {
           </AnimatePresence>
         </main>
 
-        <Footer
-          learnedCount={learnedIds.length}
-          totalCount={TOTAL_LIBRARY_COUNT}
-          onSelectSection={handleSelectSection}
-          onResetProgress={() => setLearnedIds([])}
-        />
+        {!(activeSection === 'scan' && isScanIdle) && (
+          <Footer
+            learnedCount={learnedIds.length}
+            totalCount={TOTAL_LIBRARY_COUNT}
+            onSelectSection={handleSelectSection}
+            onResetProgress={() => setLearnedIds([])}
+          />
+        )}
 
         <LawDetailModal
           law={selectedLaw}

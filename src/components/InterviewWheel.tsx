@@ -939,7 +939,7 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
         <div
           role="tablist"
           aria-label="Select interview question set"
-          className="mb-5 flex flex-wrap items-center justify-center gap-1 rounded-full bg-white/85 dark:bg-[#171C29]/90 border border-slate-900/[0.08] dark:border-white/10 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.12)] dark:shadow-none p-1 backdrop-blur-md"
+          className="relative mb-5 flex w-full max-w-full flex-nowrap items-center justify-start gap-1 overflow-x-auto no-scrollbar overscroll-x-contain touch-pan-x sm:w-auto sm:flex-wrap sm:justify-center sm:overflow-visible sm:overscroll-auto rounded-full bg-white/85 dark:bg-[#171C29]/90 border border-slate-900/[0.08] dark:border-white/10 shadow-[0_4px_16px_-8px_rgba(15,23,42,0.12)] dark:shadow-none p-1 backdrop-blur-md"
         >
           {(['all', ...MNC_COMPANIES] as CompanySelection[]).map((company) => {
             const active = selectedCompany === company;
@@ -949,7 +949,16 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedCompany(company)}
+                onClick={(e) => {
+                  setSelectedCompany(company);
+                  if (window.innerWidth < 640) {
+                    e.currentTarget.scrollIntoView({
+                      behavior: 'smooth',
+                      inline: 'center',
+                      block: 'nearest',
+                    });
+                  }
+                }}
                 className={`relative rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] ${
                   active
                     ? 'text-white dark:text-[#0D0E11]'
@@ -979,7 +988,16 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
             type="button"
             role="tab"
             aria-selected={selectedCompany === 'Beginner'}
-            onClick={() => setSelectedCompany('Beginner')}
+            onClick={(e) => {
+              setSelectedCompany('Beginner');
+              if (window.innerWidth < 640) {
+                e.currentTarget.scrollIntoView({
+                  behavior: 'smooth',
+                  inline: 'center',
+                  block: 'nearest',
+                });
+              }
+            }}
             className={`relative rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF] ${
               selectedCompany === 'Beginner'
                 ? 'text-white dark:text-[#0D0E11]'
@@ -995,6 +1013,7 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
             )}
             <span className="relative z-10">Beginner Short</span>
           </button>
+          <span aria-hidden="true" className="w-px shrink-0 sm:hidden" />
         </div>
 
         {/* Focused Selected Question Topic Title Above the 3D Cards */}
