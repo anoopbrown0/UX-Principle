@@ -23,6 +23,7 @@ import {
   type InterviewQuestion,
   type QuestionBankKey,
 } from '../data/interviewData';
+import { SENIOR_ALL_QUESTIONS } from '../data/seniorAllQuestions';
 import { UX_LAWS } from '../data/lawsData';
 import {
   playTimerComplete,
@@ -138,6 +139,29 @@ const COMPANY_GLASS_THEMES: Record<QuestionBankKey, GlassCardTheme[]> = {
       accentLight: '#D96B43',
       accentDark: '#F2A37E',
       motif: 'arcs',
+    },
+  ],
+  SeniorAll: [
+    {
+      tintClass:
+        'bg-gradient-to-br from-white/95 via-[#E8EDFF]/92 to-[#D2DCFF]/90 dark:from-[#1C2442]/95 dark:via-[#161D36]/92 dark:to-[#11172B]/90',
+      accentLight: '#1D4ED8',
+      accentDark: '#82A8FF',
+      motif: 'orbit',
+    },
+    {
+      tintClass:
+        'bg-gradient-to-br from-white/95 via-[#E4F5F2]/92 to-[#CAEAE4]/90 dark:from-[#142B2C]/95 dark:via-[#102325]/92 dark:to-[#0D1B1E]/90',
+      accentLight: '#0F766E',
+      accentDark: '#5EEAD4',
+      motif: 'grid',
+    },
+    {
+      tintClass:
+        'bg-gradient-to-br from-white/95 via-[#FBF0E4]/92 to-[#F4DEC6]/90 dark:from-[#2E2219]/95 dark:via-[#241B15]/92 dark:to-[#1C1512]/90',
+      accentLight: '#B45309',
+      accentDark: '#F2BA6A',
+      motif: 'layers',
     },
   ],
 };
@@ -373,14 +397,14 @@ export function InterviewWheel({ onOpenLaw }: InterviewWheelProps) {
     };
   }, []);
 
-  // Pool of Product Designer questions for the selected MNC, all top MNCs, or Beginner Short mode
+  // Pool of questions: "All" pulls random senior-level PD/UX questions across industries; company tabs & Beginner Short stay unchanged
   const activePool = useMemo(() => {
     if (selectedCompany === 'Beginner') return BEGINNER_SHORT_QUESTIONS;
-    if (selectedCompany === 'all') return INTERVIEW_QUESTIONS;
+    if (selectedCompany === 'all') return SENIOR_ALL_QUESTIONS;
     return INTERVIEW_QUESTIONS.filter((q) => q.company === selectedCompany);
   }, [selectedCompany]);
 
-  // Daily-shuffled ring deck. Selecting "All" randomly mixes across all top MNCs; clicking Update pulls a fresh set.
+  // Daily-shuffled ring deck. Selecting "All" randomly mixes senior-level cross-industry questions; clicking Update pulls a fresh set.
   const deckCards = useMemo<InterviewQuestion[]>(() => {
     const ringSize = Math.min(10, activePool.length);
     const cycleNumber = Math.floor(

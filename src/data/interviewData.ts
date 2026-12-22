@@ -1,5 +1,5 @@
 export type MncCompany = 'Microsoft' | 'Google' | 'Meta' | 'Tesla' | 'Nvidia';
-export type QuestionBankKey = MncCompany | 'Beginner';
+export type QuestionBankKey = MncCompany | 'Beginner' | 'SeniorAll';
 
 export interface InterviewAnswerPoint {
   heading: string;

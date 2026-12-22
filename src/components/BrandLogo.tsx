@@ -5,7 +5,8 @@ interface BrandLogoProps {
 }
 
 /**
- * Exact uploaded UX mark paired with Principle in the website display font.
+ * Diagonal-striped two-tone blue UX mark extracted from the uploaded design
+ * paired with simple Principle text in the website display font.
  */
 export function BrandLogo({ className = '' }: BrandLogoProps) {
   return (
@@ -16,10 +17,17 @@ export function BrandLogo({ className = '' }: BrandLogoProps) {
         src="/ux-mark.png"
         alt=""
         aria-hidden="true"
-        className="h-[0.82em] w-auto shrink-0 object-contain select-none"
+        className="block h-[0.78em] w-auto shrink-0 object-contain dark:hidden select-none"
         draggable={false}
       />
-      <span className="text-[#1B1A1A] dark:text-white">Principle</span>
+      <img
+        src="/ux-mark-dark.png"
+        alt=""
+        aria-hidden="true"
+        className="hidden h-[0.78em] w-auto shrink-0 object-contain dark:block select-none"
+        draggable={false}
+      />
+      <span className="text-[#0D0E11] dark:text-white">Principle</span>
     </span>
   );
 }
