@@ -22,7 +22,6 @@ import type {
   UxScanResult,
 } from '../types/uxScan';
 import {
-  ACCEPTED_IMAGE_TYPES,
   prepareScreenshotForScan,
   type PreparedImagePayload,
 } from '../utils/imageUpload';
@@ -541,10 +540,10 @@ export function UXScannerHome({
       <input
         ref={fileInputRef}
         type="file"
-        accept={ACCEPTED_IMAGE_TYPES.join(',')}
+        accept="image/*"
         onChange={(e) => void handleFileSelected(e.target.files?.[0])}
         className="sr-only"
-        aria-label="Upload website screenshot for UX analysis"
+        aria-label="Upload an image to analyze UX and design principles"
       />
 
       {/* Full-viewport subtle drop overlay when dragging a screenshot */}
@@ -804,12 +803,12 @@ export function UXScannerHome({
           <h2 className="mt-7 font-display text-2xl font-bold tracking-[-0.025em] text-[#0D0E11] dark:text-white">
             {scanMode === 'url'
               ? `Scanning ${displayScannedHost || 'website'} against 18 UX principles`
-              : 'Scanning your page against 18 UX principles'}
+              : 'Analyzing your image for UX & design principles'}
           </h2>
           <p className="mt-2 max-w-md text-sm text-zinc-500 dark:text-slate-400">
             {scanMode === 'url'
               ? 'Reading live page structure, navigation, headings, CTAs, and copy.'
-              : `Reviewing hierarchy, contrast, spacing, navigation clarity, and interactive affordances${fileName ? ` in ${fileName}` : ''}.`}
+              : `Looking at layout, composition, hierarchy, contrast, balance, and design principles${fileName ? ` in ${fileName}` : ''}.`}
           </p>
 
           <button
@@ -917,7 +916,8 @@ export function UXScannerHome({
             </div>
           </div>
 
-          {scanResult.analysisMode === 'design-principles' ? (
+          {scanResult.analysisMode === 'design-principles' ||
+          (scanResult.sourceType === 'image' && !scanResult.isValidInterface) ? (
             <>
               {/* General Image Design Principles Overview */}
               <div className="mt-8 grid gap-8 md:grid-cols-12 items-start">
@@ -955,8 +955,8 @@ export function UXScannerHome({
                   <h1 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#0D0E11] dark:text-white tabular-nums">
                     {(scanResult.designPrinciples?.length ?? 0)}{' '}
                     {(scanResult.designPrinciples?.length ?? 0) === 1
-                      ? 'design principle'
-                      : 'design principles'}{' '}
+                      ? 'UX & design principle'
+                      : 'UX & design principles'}{' '}
                     found in this image
                   </h1>
                   <p className="mt-4 text-sm sm:text-[15px] leading-relaxed text-zinc-600 dark:text-slate-300">

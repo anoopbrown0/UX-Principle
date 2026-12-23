@@ -516,11 +516,15 @@ function buildAuditResult(
     .filter((item): item is NonNullable<typeof item> => item !== null)
     .slice(0, 5);
 
+  const rawPrinciples = Array.isArray(parsed.principles)
+    ? (parsed.principles as RawPrincipleResult[])
+    : [];
+
   const analysisMode: 'ux-audit' | 'design-principles' =
     options.sourceType === 'image' &&
     (parsed.analysisMode === 'design-principles' ||
       parsed.isValidInterface === false ||
-      designPrinciples.length > 0)
+      (designPrinciples.length > 0 && rawPrinciples.length < 10))
       ? 'design-principles'
       : 'ux-audit';
 
@@ -528,10 +532,6 @@ function buildAuditResult(
     sanitizeText(parsed.pageType, 80) || options.fallbackPageType;
   const summary =
     sanitizeText(parsed.summary, 600) || options.fallbackSummary;
-
-  const rawPrinciples = Array.isArray(parsed.principles)
-    ? (parsed.principles as RawPrincipleResult[])
-    : [];
 
   const byId = new Map<string, RawPrincipleResult>();
   for (const entry of rawPrinciples) {
@@ -715,7 +715,10 @@ async function startServer() {
       return;
     }
 
-    const strippedBase64 = rawBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+    const strippedBase64 = rawBase64.replace(
+      /^data:image\/[a-zA-Z0-9.+_-]+;base64,/,
+      ''
+    );
     if (
       !strippedBase64 ||
       strippedBase64.length < 32 ||
@@ -777,11 +780,11 @@ async function startServer() {
       .filter(Boolean)
       .join('\n');
 
-    try {
+    const runAttempt = async (): Promise<RawScanResponse> => {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are an insightful principal product designer and visual design educator. You NEVER reject or show errors for any uploaded image. For UI/UX screenshots, deliver an objective 18-principle UX heuristic audit. For any general photo, person, object, landscape, artwork, or logo, warmly and accurately spot the real design, composition, photography, and Gestalt principles visible inside it (such as Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Contrast, Balance, or Color Harmony) and explain how each applies.',
+          'You are an insightful principal product designer and visual design educator. You NEVER reject or show errors for any uploaded image. For UI/UX screenshots, deliver an objective 18-principle UX heuristic audit. For any general photo, person, object, landscape, artwork, or logo, warmly and accurately spot the real UX, design, composition, photography, and Gestalt principles visible inside it (such as Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Contrast, Visual Hierarchy, Balance, Law of Proximity, or Color Harmony) and explain clearly how each applies.',
         input: [
           {
             type: 'image',
@@ -794,7 +797,7 @@ async function startServer() {
           },
         ],
         generation_config: {
-          thinking_level: 'medium',
+          thinking_level: 'low',
         },
         response_format: {
           type: 'text',
@@ -806,28 +809,41 @@ async function startServer() {
 
       const rawOutput = interaction.output_text?.trim();
       if (!rawOutput) {
-        res.status(502).json({
-          error: 'No audit result was returned for this image. Please try again.',
-        });
-        return;
+        const emptyErr = new Error('Empty model response');
+        (emptyErr as { status?: number }).status = 502;
+        throw emptyErr;
       }
 
+      try {
+        return JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
+      } catch {
+        const parseErr = new Error('Unparseable model JSON response');
+        (parseErr as { status?: number }).status = 502;
+        throw parseErr;
+      }
+    };
+
+    try {
       let parsed: RawScanResponse;
       try {
-        parsed = JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
-      } catch {
-        res.status(502).json({
-          error: 'The scan response could not be parsed. Please try again.',
-        });
-        return;
+        parsed = await runAttempt();
+      } catch (firstErr) {
+        const code =
+          (firstErr as { status?: number; code?: number })?.status ??
+          (firstErr as { status?: number; code?: number })?.code ??
+          500;
+        const isNonRetryable = code === 400 || code === 401 || code === 403 || code === 429;
+        if (isNonRetryable) throw firstErr;
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        parsed = await runAttempt();
       }
 
       res.json(
         buildAuditResult(parsed, {
           sourceType: 'image',
-          fallbackPageType: 'Web Interface Screenshot',
+          fallbackPageType: 'Visual Composition',
           fallbackSummary:
-            'Screenshot analyzed across core foundational UX pillars and psychology-backed UX laws.',
+            'Image analyzed for the UX, composition, and visual design principles visible within it.',
         })
       );
     } catch (err) {
