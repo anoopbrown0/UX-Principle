@@ -337,6 +337,77 @@ export function UXScannerHome({
     setPhase('scanning');
 
     try {
+      // Step 1: Capture the webpage's live home screen screenshot first
+      const captureRes = await fetch('/api/capture-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: normalized }),
+        signal: controller.signal,
+      });
+
+      const captureData = (await captureRes.json().catch(() => null)) as {
+        captured?: boolean;
+        scannedUrl?: string;
+        pageTitle?: string;
+        mimeType?: string;
+        imageBase64?: string;
+        screenshotDataUrl?: string;
+        error?: string;
+      } | null;
+
+      if (!captureRes.ok) {
+        throw new Error(
+          captureData?.error || 'Could not capture this website URL. Please try again.'
+        );
+      }
+
+      if (
+        captureData?.captured &&
+        captureData.imageBase64 &&
+        captureData.mimeType &&
+        captureData.screenshotDataUrl
+      ) {
+        const effectiveUrl = captureData.scannedUrl || normalized;
+        setLastScannedUrl(effectiveUrl);
+        setPreviewUrl(captureData.screenshotDataUrl);
+
+        // Step 2: Analyze the real captured home screen screenshot for UI/UX principles
+        const auditRes = await fetch('/api/scan-ux', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: captureData.imageBase64,
+            mimeType: captureData.mimeType,
+            context: `Live website home screen screenshot from ${effectiveUrl}${captureData.pageTitle ? ` (title: ${captureData.pageTitle})` : ''}. Audit this webpage UI against all 18 UX principles.`,
+          }),
+          signal: controller.signal,
+        });
+
+        const auditData = (await auditRes.json().catch(() => null)) as
+          | (UxScanResult & { error?: string })
+          | null;
+
+        if (!auditRes.ok || !auditData) {
+          throw new Error(
+            auditData?.error || 'Could not analyze the captured home screen screenshot. Please try again.'
+          );
+        }
+
+        if (auditData.error) {
+          throw new Error(auditData.error);
+        }
+
+        setScanResult({
+          ...auditData,
+          sourceType: 'url',
+          scannedUrl: effectiveUrl,
+          screenshotDataUrl: captureData.screenshotDataUrl,
+        });
+        setPhase('done');
+        return;
+      }
+
+      // Fallback when headless screenshot capture is unavailable or blocked
       const response = await fetch('/api/scan-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -395,20 +466,30 @@ export function UXScannerHome({
     }
   };
 
-  // Support global Ctrl+V / Cmd+V screenshot paste while on the scanner view
+  // Support global Ctrl+V / Cmd+V screenshot or website link paste while on the scanner view
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
       const items = event.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const pastedFile = item.getAsFile();
-          if (pastedFile) {
-            event.preventDefault();
-            void handleFileSelected(pastedFile);
-            break;
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const pastedFile = item.getAsFile();
+            if (pastedFile) {
+              event.preventDefault();
+              void handleFileSelected(pastedFile);
+              return;
+            }
           }
         }
+      }
+
+      const pastedText = event.clipboardData?.getData('text')?.trim() ?? '';
+      if (!pastedText || phase === 'scanning') return;
+      const pastedUrl = detectWebsiteUrl(pastedText);
+      if (pastedUrl) {
+        event.preventDefault();
+        setQuery(pastedText);
+        void runUrlScanRequest(pastedUrl);
       }
     };
     window.addEventListener('paste', handlePaste);
@@ -533,6 +614,10 @@ export function UXScannerHome({
   const displayScannedHost = getDisplayHost(
     scanResult?.scannedUrl ?? lastScannedUrl ?? undefined
   );
+  const activeLightboxSrc =
+    scanResult?.sourceType === 'url'
+      ? (scanResult.screenshotDataUrl ?? null)
+      : previewUrl;
 
   return (
     <div className="relative w-full">
@@ -755,7 +840,7 @@ export function UXScannerHome({
       {/* SCANNING STATE — Crisp preview for either screenshot or live website URL */}
       {phase === 'scanning' && (
         <div className="mx-auto flex min-h-[calc(100svh-12rem)] max-w-3xl flex-col items-center justify-center py-8 text-center">
-          {scanMode === 'url' ? (
+          {scanMode === 'url' && !previewUrl ? (
             <div className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-white/14 bg-white dark:bg-[#151B2B] px-6 py-8 shadow-[0_18px_48px_-20px_rgba(13,14,17,0.2)]">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#2554FF]/10 dark:bg-[#7A9AFF]/15 text-[#2554FF] dark:text-[#86A4FF]">
                 <Globe className="h-6 w-6" aria-hidden="true" />
@@ -782,7 +867,11 @@ export function UXScannerHome({
               {previewUrl && (
                 <img
                   src={previewUrl}
-                  alt="Uploaded website screenshot being analyzed"
+                  alt={
+                    scanMode === 'url'
+                      ? `Captured home screen of ${displayScannedHost || 'website'}`
+                      : 'Uploaded image being analyzed'
+                  }
                   className="max-h-[380px] w-full object-cover object-top"
                 />
               )}
@@ -802,12 +891,16 @@ export function UXScannerHome({
 
           <h2 className="mt-7 font-display text-2xl font-bold tracking-[-0.025em] text-[#0D0E11] dark:text-white">
             {scanMode === 'url'
-              ? `Scanning ${displayScannedHost || 'website'} against 18 UX principles`
+              ? previewUrl
+                ? `Analyzing home screen of ${displayScannedHost || 'website'}`
+                : `Capturing home screen of ${displayScannedHost || 'website'}`
               : 'Analyzing your image for UX & design principles'}
           </h2>
           <p className="mt-2 max-w-md text-sm text-zinc-500 dark:text-slate-400">
             {scanMode === 'url'
-              ? 'Reading live page structure, navigation, headings, CTAs, and copy.'
+              ? previewUrl
+                ? 'Screenshot captured — now identifying and explaining the UI/UX principles used on this page.'
+                : 'Taking a screenshot of the webpage and explaining the UI/UX principles used on it.'
               : `Looking at layout, composition, hierarchy, contrast, balance, and design principles${fileName ? ` in ${fileName}` : ''}.`}
           </p>
 
@@ -1123,40 +1216,82 @@ export function UXScannerHome({
                 {/* Preview: Screenshot or Live URL Card */}
                 <div className="md:col-span-5">
                   {scanResult.sourceType === 'url' ? (
-                    <div className="rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] p-6">
-                      <div className="flex items-center gap-2.5 text-xs font-medium text-zinc-500 dark:text-slate-400">
-                        <Globe
-                          className="h-4 w-4 text-[#2554FF] dark:text-[#86A4FF] shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>Live website audit</span>
-                      </div>
-                      <div className="mt-4 font-display text-xl font-bold text-[#0D0E11] dark:text-white break-words">
-                        {displayScannedHost || 'Website'}
-                      </div>
-                      {safeScannedHref && (
-                        <a
-                          href={safeScannedHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1.5 inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#2554FF] dark:text-[#86A4FF] hover:underline break-all"
+                    scanResult.screenshotDataUrl ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setLightboxOpen(true)}
+                          aria-label={`Inspect captured home screen screenshot of ${displayScannedHost || 'website'}`}
+                          className="group relative block w-full overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
                         >
-                          <span className="truncate">{safeScannedHref}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        </a>
-                      )}
-                      <p className="mt-5 text-xs leading-relaxed text-zinc-500 dark:text-slate-400">
-                        Evaluated from live page structure, headings, navigation, labels, and copy. For exact color contrast and visual spacing checks, upload a screenshot too.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={openFilePicker}
-                        className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-200/90 dark:border-white/14 bg-zinc-50/70 dark:bg-[#1B2234] px-3.5 text-xs font-semibold text-[#0D0E11] dark:text-slate-100 hover:border-zinc-300 dark:hover:border-white/25 transition-colors"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Add screenshot check</span>
-                      </button>
-                    </div>
+                          <img
+                            src={scanResult.screenshotDataUrl}
+                            alt={`Captured home screen of ${displayScannedHost || 'website'}`}
+                            className="max-h-[300px] w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                        </button>
+                        <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-slate-400">
+                          {safeScannedHref ? (
+                            <a
+                              href={safeScannedHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-[#2554FF] dark:text-[#86A4FF] hover:underline"
+                            >
+                              <span className="truncate">{displayScannedHost || safeScannedHref}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <span className="truncate">{displayScannedHost || 'Captured home screen'}</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setLightboxOpen(true)}
+                            className="shrink-0 font-medium text-[#2554FF] dark:text-[#86A4FF] hover:underline"
+                          >
+                            View full size
+                          </button>
+                        </div>
+                        <p className="mt-2 text-xs text-zinc-500 dark:text-slate-400">
+                          Captured home screen screenshot analyzed for UI/UX principles.
+                        </p>
+                      </>
+                    ) : (
+                      <div className="rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] p-6">
+                        <div className="flex items-center gap-2.5 text-xs font-medium text-zinc-500 dark:text-slate-400">
+                          <Globe
+                            className="h-4 w-4 text-[#2554FF] dark:text-[#86A4FF] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Live website audit</span>
+                        </div>
+                        <div className="mt-4 font-display text-xl font-bold text-[#0D0E11] dark:text-white break-words">
+                          {displayScannedHost || 'Website'}
+                        </div>
+                        {safeScannedHref && (
+                          <a
+                            href={safeScannedHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#2554FF] dark:text-[#86A4FF] hover:underline break-all"
+                          >
+                            <span className="truncate">{safeScannedHref}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        )}
+                        <p className="mt-5 text-xs leading-relaxed text-zinc-500 dark:text-slate-400">
+                          Evaluated from live page structure, headings, navigation, labels, and copy. For exact color contrast and visual spacing checks, upload a screenshot too.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={openFilePicker}
+                          className="mt-5 inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-200/90 dark:border-white/14 bg-zinc-50/70 dark:bg-[#1B2234] px-3.5 text-xs font-semibold text-[#0D0E11] dark:text-slate-100 hover:border-zinc-300 dark:hover:border-white/25 transition-colors"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Add screenshot check</span>
+                        </button>
+                      </div>
+                    )
                   ) : (
                     <>
                       <button
@@ -1426,7 +1561,7 @@ export function UXScannerHome({
 
       {/* Full-size Screenshot Lightbox */}
       <AnimatePresence>
-        {lightboxOpen && previewUrl && (
+        {lightboxOpen && activeLightboxSrc && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -1447,8 +1582,8 @@ export function UXScannerHome({
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
             <img
-              src={previewUrl}
-              alt="Full-size uploaded website screenshot"
+              src={activeLightboxSrc}
+              alt="Full-size scanned webpage screenshot"
               onClick={(e) => e.stopPropagation()}
               className="max-h-[90vh] max-w-[92vw] rounded-xl bg-white object-contain shadow-2xl"
             />

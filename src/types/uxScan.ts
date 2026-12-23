@@ -35,4 +35,5 @@ export interface UxScanResult {
   nonUiNotice?: string;
   sourceType?: 'image' | 'url';
   scannedUrl?: string;
+  screenshotDataUrl?: string;
 }

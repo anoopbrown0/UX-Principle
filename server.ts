@@ -5,6 +5,7 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { chromium } from 'playwright-core';
 import { GoogleGenAI } from '@google/genai';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -482,11 +483,228 @@ async function validatePublicWebsiteUrl(
   };
 }
 
+const MAX_CONCURRENT_SCREENSHOTS = 2;
+const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+let activeScreenshots = 0;
+
+function findHeadlessChromiumPath(): string | null {
+  const directCandidates = [
+    process.env.CHROMIUM_EXECUTABLE_PATH,
+    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+    '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell',
+  ].filter((p): p is string => Boolean(p));
+
+  for (const candidate of directCandidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const baseDir = '/ms-playwright';
+  if (fs.existsSync(baseDir)) {
+    try {
+      const entries = fs.readdirSync(baseDir);
+      for (const entry of entries) {
+        const subCandidates = [
+          path.join(baseDir, entry, 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+          path.join(baseDir, entry, 'chrome-linux', 'chrome'),
+        ];
+        for (const sub of subCandidates) {
+          if (fs.existsSync(sub)) {
+            return sub;
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable directory
+    }
+  }
+
+  return null;
+}
+
+function isBlockedHostnameLiteral(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  if (
+    !lower ||
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (net.isIP(lower) !== 0 && isPrivateOrReservedIp(lower)) {
+    return true;
+  }
+  return false;
+}
+
+interface CapturedScreenshot {
+  base64: string;
+  mimeType: 'image/jpeg';
+  dataUrl: string;
+  finalUrl: string;
+  pageTitle: string;
+}
+
+async function captureWebpageScreenshot(
+  targetUrl: string
+): Promise<CapturedScreenshot | null> {
+  if (activeScreenshots >= MAX_CONCURRENT_SCREENSHOTS) {
+    return null;
+  }
+
+  const executablePath = findHeadlessChromiumPath();
+  if (!executablePath) {
+    return null;
+  }
+
+  activeScreenshots += 1;
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+  const hostSafetyCache = new Map<string, boolean>();
+
+  const isPublicRequestUrl = async (rawReqUrl: string): Promise<boolean> => {
+    if (rawReqUrl.startsWith('data:') || rawReqUrl.startsWith('blob:') || rawReqUrl === 'about:blank') {
+      return true;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawReqUrl);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (isBlockedHostnameLiteral(host)) {
+      return false;
+    }
+    const cached = hostSafetyCache.get(host);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const resolved = await dns.lookup(host, { all: true });
+      const safe =
+        resolved.length > 0 &&
+        !resolved.some((entry) => isPrivateOrReservedIp(entry.address));
+      hostSafetyCache.set(host, safe);
+      return safe;
+    } catch {
+      hostSafetyCache.set(host, false);
+      return false;
+    }
+  };
+
+  try {
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-extensions',
+        '--disable-sync',
+        '--no-first-run',
+      ],
+    });
+
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+      javaScriptEnabled: true,
+      ignoreHTTPSErrors: false,
+      serviceWorkers: 'block',
+      userAgent:
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    });
+
+    await context.route('**/*', async (route) => {
+      const allowed = await isPublicRequestUrl(route.request().url());
+      if (!allowed) {
+        await route.abort().catch(() => {});
+        return;
+      }
+      await route.continue().catch(() => {});
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(14000);
+
+    // Block secondary popup windows/tabs triggered by target pages
+    context.on('page', (popup) => {
+      if (popup !== page) {
+        void popup.close().catch(() => {});
+      }
+    });
+
+    await page.goto(targetUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: 15000,
+    });
+
+    // Give SPAs, web fonts, and hero media a brief moment to settle
+    await page
+      .waitForLoadState('networkidle', { timeout: 3000 })
+      .catch(() => {});
+    await page.waitForTimeout(500);
+
+    const finalCandidate = page.url();
+    const finalUrl =
+      (await isPublicRequestUrl(finalCandidate)) && /^https?:\/\//i.test(finalCandidate)
+        ? finalCandidate
+        : targetUrl;
+
+    const pageTitle = sanitizeText(await page.title().catch(() => ''), 120);
+
+    const screenshotBuffer = await page.screenshot({
+      type: 'jpeg',
+      quality: 80,
+      fullPage: false,
+      animations: 'disabled',
+      timeout: 15000,
+    });
+
+    if (
+      !screenshotBuffer ||
+      screenshotBuffer.length < 2000 ||
+      screenshotBuffer.length > MAX_SCREENSHOT_BYTES
+    ) {
+      return null;
+    }
+
+    const base64 = screenshotBuffer.toString('base64');
+    return {
+      base64,
+      mimeType: 'image/jpeg',
+      dataUrl: `data:image/jpeg;base64,${base64}`,
+      finalUrl,
+      pageTitle,
+    };
+  } catch (err) {
+    console.warn('Screenshot capture fallback:', err instanceof Error ? err.message : err);
+    return null;
+  } finally {
+    activeScreenshots = Math.max(0, activeScreenshots - 1);
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+  }
+}
+
 function buildAuditResult(
   parsed: RawScanResponse,
   options: {
     sourceType: 'image' | 'url';
     scannedUrl?: string;
+    screenshotDataUrl?: string;
     fallbackPageType: string;
     fallbackSummary: string;
   }
@@ -633,6 +851,9 @@ function buildAuditResult(
     nonUiNotice,
     sourceType: options.sourceType,
     scannedUrl: options.scannedUrl,
+    ...(options.screenshotDataUrl
+      ? { screenshotDataUrl: options.screenshotDataUrl }
+      : {}),
   };
 }
 
@@ -852,6 +1073,34 @@ async function startServer() {
     }
   });
 
+  // Fast home screen screenshot capture for live website URLs (SSRF-guarded)
+  app.post('/api/capture-url', async (req, res) => {
+    const body = req.body as { url?: unknown } | null;
+    const validation = await validatePublicWebsiteUrl(body?.url);
+    if (!validation.ok) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const captured = await captureWebpageScreenshot(validation.normalizedUrl);
+    if (!captured) {
+      res.json({
+        captured: false,
+        scannedUrl: validation.normalizedUrl,
+      });
+      return;
+    }
+
+    res.json({
+      captured: true,
+      scannedUrl: captured.finalUrl,
+      pageTitle: captured.pageTitle,
+      mimeType: captured.mimeType,
+      imageBase64: captured.base64,
+      screenshotDataUrl: captured.dataUrl,
+    });
+  });
+
   app.post('/api/scan-url', async (req, res) => {
     const ai = createGeminiClient();
     if (!ai) {
@@ -875,6 +1124,105 @@ async function startServer() {
       (p) => `- ${p.id} (${p.name}): ${p.criteria}`
     ).join('\n');
 
+    // Step 1: Capture a real screenshot of the webpage's home screen
+    const captured = await captureWebpageScreenshot(normalizedUrl);
+    const effectiveUrl = captured?.finalUrl || normalizedUrl;
+
+    if (captured) {
+      const screenshotPromptText = [
+        `This is a freshly captured home screen screenshot of the live website ${effectiveUrl}${captured.pageTitle ? ` (page title: "${captured.pageTitle}")` : ''}.`,
+        'Inspect the actual visual screenshot carefully and explain clearly which UI/UX and design principles are used, partially applied, or missed on this page.',
+        '',
+        '- Set isValidInterface to true, analysisMode to "ux-audit", nonUiNotice to "", designPrinciples to [].',
+        '- Set pageType to an accurate short label for the website (e.g., "SaaS Homepage", "E-commerce Storefront", "Portfolio Website", "Developer Docs Homepage").',
+        '- Write 2 clear, plain-English sentences in summary describing the page and its biggest UX strengths and opportunities.',
+        '- Fill detectedDetails with 3 to 5 concise visual facts about what appears on the home screen.',
+        '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
+        catalogLines,
+        '',
+        'Be honest and grounded strictly in what is visibly shown in the screenshot:',
+        '- "followed": clearly and consistently applied on this screen.',
+        '- "partial": somewhat applied or inconsistent across sections.',
+        '- "missed": clearly violated or absent where needed.',
+        'Reference specific visible elements (navbar links, hero headline, CTA button labels, typography, colors, spacing, cards, contrast, imagery) in every observation, and provide a concise actionable tip in recommendation whenever status is partial or missed.',
+      ].join('\n');
+
+      const runScreenshotAudit = async (): Promise<RawScanResponse> => {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction:
+            'You are a principal product designer reviewing a live screenshot of a website home screen. Ground every observation strictly in what is visibly shown in the screenshot, evaluate all 18 UX principles accurately, and explain each principle clearly in plain language. Never fabricate unseen elements.',
+          input: [
+            {
+              type: 'image',
+              mime_type: captured.mimeType,
+              data: captured.base64,
+            },
+            {
+              type: 'text',
+              text: screenshotPromptText,
+            },
+          ],
+          generation_config: {
+            thinking_level: 'low',
+          },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: AUDIT_RESPONSE_SCHEMA,
+          },
+          store: false,
+        });
+
+        const rawOutput = interaction.output_text?.trim();
+        if (!rawOutput) {
+          const emptyErr = new Error('Empty model response');
+          (emptyErr as { status?: number }).status = 502;
+          throw emptyErr;
+        }
+
+        try {
+          return JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
+        } catch {
+          const parseErr = new Error('Unparseable model JSON response');
+          (parseErr as { status?: number }).status = 502;
+          throw parseErr;
+        }
+      };
+
+      try {
+        let parsed: RawScanResponse;
+        try {
+          parsed = await runScreenshotAudit();
+        } catch (firstErr) {
+          const code =
+            (firstErr as { status?: number; code?: number })?.status ??
+            (firstErr as { status?: number; code?: number })?.code ??
+            500;
+          const isNonRetryable = code === 400 || code === 401 || code === 403 || code === 429;
+          if (isNonRetryable) throw firstErr;
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          parsed = await runScreenshotAudit();
+        }
+
+        res.json(
+          buildAuditResult(parsed, {
+            sourceType: 'url',
+            scannedUrl: effectiveUrl,
+            screenshotDataUrl: captured.dataUrl,
+            fallbackPageType: 'Website Home Screen',
+            fallbackSummary: `Screenshot audit of ${hostname} explaining the UI/UX principles applied on its home screen.`,
+          })
+        );
+        return;
+      } catch (err) {
+        const { status, message } = extractErrorDetails(err);
+        res.status(status).json({ error: message });
+        return;
+      }
+    }
+
+    // Fallback when headless capture is blocked or unavailable: use url_context
     const promptText = [
       `Inspect the live website at ${normalizedUrl} using the URL context tool, analyze its design and user experience, and identify exactly how many UX and design principles are applied on it.`,
       '',
@@ -907,7 +1255,7 @@ async function startServer() {
         input: promptText,
         tools: [{ type: 'url_context' }],
         generation_config: {
-          thinking_level: 'medium',
+          thinking_level: 'low',
         },
         response_format: {
           type: 'text',
