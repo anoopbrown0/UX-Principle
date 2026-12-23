@@ -278,10 +278,30 @@ const AUDIT_RESPONSE_SCHEMA = {
     topFixes: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Exactly 3 crisp, high-impact improvements ordered by priority.',
+      description:
+        'Exactly 3 crisp, high-impact improvements ordered by priority (empty array if isValidInterface is false).',
+    },
+    detectedDetails: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        '3 to 5 concise, factual bullet observations describing what the uploaded image or website actually shows (subject, setting, colors/style, topic, purpose, or page contents). Always provide this even when isValidInterface is false.',
+    },
+    nonUiNotice: {
+      type: 'string',
+      description:
+        'When isValidInterface is false, a polite 1-sentence note telling the user this appears to be a generic image or non-UI/UX website and asking them to upload a relevant website, app screen, or UI/UX link instead. Empty string when isValidInterface is true.',
     },
   },
-  required: ['isValidInterface', 'pageType', 'summary', 'principles', 'topFixes'],
+  required: [
+    'isValidInterface',
+    'pageType',
+    'summary',
+    'principles',
+    'topFixes',
+    'detectedDetails',
+    'nonUiNotice',
+  ],
 };
 
 interface RawPrincipleResult {
@@ -297,6 +317,8 @@ interface RawScanResponse {
   summary?: unknown;
   principles?: unknown;
   topFixes?: unknown;
+  detectedDetails?: unknown;
+  nonUiNotice?: unknown;
 }
 
 function normalizeStatus(raw: unknown): AuditStatus {
@@ -484,6 +506,22 @@ function buildAuditResult(
         .slice(0, 3)
     : [];
 
+  const detectedDetails = Array.isArray(parsed.detectedDetails)
+    ? parsed.detectedDetails
+        .map((item) => sanitizeText(item, 240))
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
+
+  const defaultNonUiNotice =
+    options.sourceType === 'url'
+      ? 'This looks like a non-UI/UX website or a page without an inspectable interface. Please try a relevant UI/UX website link or upload a screenshot of a web or app screen instead.'
+      : 'This looks like a generic image rather than a website or app interface. Please upload a relevant UI/UX screenshot, wireframe, or product screen instead.';
+
+  const nonUiNotice = isValidInterface
+    ? ''
+    : sanitizeText(parsed.nonUiNotice, 320) || defaultNonUiNotice;
+
   return {
     isValidInterface,
     pageType,
@@ -495,6 +533,8 @@ function buildAuditResult(
     totalCount,
     principles,
     topFixes,
+    detectedDetails,
+    nonUiNotice,
     sourceType: options.sourceType,
     scannedUrl: options.scannedUrl,
   };
@@ -617,7 +657,9 @@ async function startServer() {
       'Audit this screenshot rigorously against every UX principle listed below.',
       userContext ? `User note about the page: "${userContext}"` : '',
       '',
-      'Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
+      'If the image IS a website, app screen, dashboard, or UI wireframe:',
+      '- Set isValidInterface to true, nonUiNotice to "", and fill detectedDetails with 3 to 5 concise facts about what the screen shows.',
+      '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
       catalogLines,
       '',
       'Be honest, grounded strictly in what is visibly shown in the image:',
@@ -625,7 +667,15 @@ async function startServer() {
       '- "partial": somewhat applied or inconsistent across sections.',
       '- "missed": clearly violated or absent where needed.',
       'Reference specific visible elements (buttons, navbar, headline, card spacing, contrast, alignment) in every observation.',
-      'If the image is NOT a website, app screen, dashboard, or UI wireframe, set isValidInterface to false and explain briefly in summary.',
+      '',
+      'If the image is NOT a UI/UX interface (e.g., generic photo, portrait, pet, nature, food, meme, product photo, document, or illustration):',
+      '- NEVER simply say "UI is not found." Always provide helpful information about what the image actually contains.',
+      '- Set isValidInterface to false.',
+      '- Set pageType to a clear friendly label (e.g., "Generic Photo · Nature", "Portrait Photo", "Product Photo", "Document Scan", "Illustration").',
+      '- Write 2 genuinely informative sentences in summary describing the subject, setting, visual composition, colors, and notable details.',
+      '- Populate detectedDetails with 3 to 5 factual observations about the image.',
+      '- Set nonUiNotice to a polite 1-sentence note explaining it is a generic/non-UI image and asking the user to upload a relevant website or app UI screenshot instead.',
+      '- Leave topFixes empty ([]).',
     ]
       .filter(Boolean)
       .join('\n');
@@ -634,7 +684,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are a principal product designer conducting an objective, evidence-based UX heuristic audit from a static screenshot. Stay concise, constructive, specific, and strictly grounded in visible UI evidence. Never use fluff or invented metrics.',
+          'You are a helpful principal product designer. When given a UI/UX screenshot, perform an objective, evidence-based UX heuristic audit. When given a generic or non-UI image, describe what the image shows clearly and accurately (never just say "UI not found"), politely note that it is a generic image, and ask the user to upload a relevant UI/UX screenshot instead.',
         input: [
           {
             type: 'image',
@@ -715,7 +765,9 @@ async function startServer() {
     const promptText = [
       `Inspect the live website at ${normalizedUrl} using the URL context tool, and audit its UX rigorously against every principle listed below.`,
       '',
-      'Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
+      'If the URL resolves to a scannable website or web app interface:',
+      '- Set isValidInterface to true, nonUiNotice to "", and fill detectedDetails with 3 to 5 concise facts about what the website does and shows.',
+      '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
       catalogLines,
       '',
       'Be honest and grounded strictly in the actual page content, navigation, structure, headings, CTAs, forms, labels, copy, and user flows retrieved from the URL:',
@@ -724,14 +776,22 @@ async function startServer() {
       '- "missed": clearly violated or absent where needed.',
       'Reference specific real elements from the page (exact nav items, headline wording, CTA labels, sections, forms, footer links) in every observation.',
       'For visual-only aspects you cannot verify from markup/content alone (like exact pixel contrast or spacing), note that plainly and evaluate based on observable structural clarity, semantic markup, and content hierarchy.',
-      'If the URL cannot be accessed, requires login/paywall, or returns an error page, set isValidInterface to false and explain clearly in summary (suggest uploading a screenshot instead).',
+      '',
+      'If the URL is NOT a UI/UX-based website interface (e.g., raw API/JSON endpoint, plain text file, parked domain, empty/placeholder page, pure document feed, login/paywall wall, or unreachable page):',
+      '- NEVER simply say "UI is not found." Always provide helpful information about what the link or site actually is and what you could observe about it.',
+      '- Set isValidInterface to false.',
+      '- Set pageType to a descriptive label (e.g., "Non-UI/UX Website · Parked Domain", "Raw Data / API Endpoint", "Plain Text Page", "Login-Protected Website", "Placeholder Website").',
+      '- Write 2 genuinely informative sentences in summary explaining what this URL/page is about and why a full UX audit could not be performed.',
+      '- Populate detectedDetails with 3 to 5 factual observations about the URL, domain, content, or access status.',
+      '- Set nonUiNotice to a polite 1-sentence note letting the user know it appears to be a non-UI/UX website (or lacks an inspectable interface) and asking them to share a relevant UI/UX website link or upload a screenshot instead.',
+      '- Leave topFixes empty ([]).',
     ].join('\n');
 
     try {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are a principal product designer conducting an objective, evidence-based UX audit of a live website URL. Stay concise, specific, constructive, and strictly grounded in the retrieved page content. Never fabricate page details or metrics.',
+          'You are a helpful principal product designer. When given a live UI/UX website URL, conduct an objective, evidence-based UX audit grounded in retrieved page content. When given a non-UI/UX website, generic resource, parked domain, or restricted page, always share clear, factual information about what it is (never just say "UI not found"), politely note it is not a UI/UX-based website, and ask the user to submit a relevant one or upload a screenshot instead. Never fabricate page details.',
         input: promptText,
         tools: [{ type: 'url_context' }],
         generation_config: {

@@ -22,6 +22,8 @@ export interface UxScanResult {
   totalCount: number;
   principles: AuditedPrinciple[];
   topFixes: string[];
+  detectedDetails?: string[];
+  nonUiNotice?: string;
   sourceType?: 'image' | 'url';
   scannedUrl?: string;
 }
