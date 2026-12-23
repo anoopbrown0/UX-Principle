@@ -237,12 +237,18 @@ const AUDIT_RESPONSE_SCHEMA = {
     isValidInterface: {
       type: 'boolean',
       description:
-        'True if the image shows a website, web app, mobile UI, wireframe, or product interface screenshot; false if it is unrelated (e.g., landscape photo or blank image).',
+        'Always true for any uploaded image (even general photos, portraits, objects, nature, art, or logos). For website URLs, true whenever the page can be inspected for UX/design principles; false only if the URL cannot be accessed or is completely blocked/empty.',
+    },
+    analysisMode: {
+      type: 'string',
+      enum: ['ux-audit', 'design-principles'],
+      description:
+        'Use "ux-audit" for UI/UX screenshots, apps, websites, wireframes, dashboards, and accessible website URLs. Use "design-principles" for any general photo, portrait, object, nature scene, artwork, food, meme, or logo image.',
     },
     pageType: {
       type: 'string',
       description:
-        'Short label for the interface type detected (e.g., SaaS Landing Page, E-commerce Store, Dashboard, Mobile App Screen, Portfolio).',
+        'Short positive label for what was uploaded (e.g., SaaS Landing Page, E-commerce Store, Portrait Photography, Nature & Composition, Product Photo, Logo & Brand Graphic).',
     },
     summary: {
       type: 'string',
@@ -287,19 +293,44 @@ const AUDIT_RESPONSE_SCHEMA = {
       description:
         '3 to 5 concise, factual bullet observations describing what the uploaded image or website actually shows (subject, setting, colors/style, topic, purpose, or page contents). Always provide this even when isValidInterface is false.',
     },
+    designPrinciples: {
+      type: 'array',
+      description:
+        'For design-principles mode (any general photo, person, object, nature, art, or logo), 3 to 5 relevant design, photography, composition, Gestalt, or visual principles visibly present in the image (e.g., Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Symmetry & Balance, Negative Space, Color Harmony, Focal Point, Visual Rhythm, Law of Proximity, Contrast). Empty array for ux-audit mode.',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          category: { type: 'string' },
+          howItApplies: {
+            type: 'string',
+            description:
+              'Clear, engaging 1 to 2 sentence explanation of how this principle is visibly applied in the uploaded image.',
+          },
+          takeaway: {
+            type: 'string',
+            description:
+              'Concise 1-sentence note explaining how designers commonly apply this principle in photography, branding, or UI/UX.',
+          },
+        },
+        required: ['name', 'category', 'howItApplies', 'takeaway'],
+      },
+    },
     nonUiNotice: {
       type: 'string',
       description:
-        'When isValidInterface is false, a polite 1-sentence note telling the user this appears to be a generic image or non-UI/UX website and asking them to upload a relevant website, app screen, or UI/UX link instead. Empty string when isValidInterface is true.',
+        'Only populated if a website URL cannot be reached or is completely blocked/login-walled. Always empty string "" for all uploaded images and all accessible website URLs.',
     },
   },
   required: [
     'isValidInterface',
+    'analysisMode',
     'pageType',
     'summary',
     'principles',
     'topFixes',
     'detectedDetails',
+    'designPrinciples',
     'nonUiNotice',
   ],
 };
@@ -311,13 +342,22 @@ interface RawPrincipleResult {
   recommendation?: unknown;
 }
 
+interface RawDesignPrinciple {
+  name?: unknown;
+  category?: unknown;
+  howItApplies?: unknown;
+  takeaway?: unknown;
+}
+
 interface RawScanResponse {
   isValidInterface?: unknown;
+  analysisMode?: unknown;
   pageType?: unknown;
   summary?: unknown;
   principles?: unknown;
   topFixes?: unknown;
   detectedDetails?: unknown;
+  designPrinciples?: unknown;
   nonUiNotice?: unknown;
 }
 
@@ -451,7 +491,39 @@ function buildAuditResult(
     fallbackSummary: string;
   }
 ) {
-  const isValidInterface = parsed.isValidInterface !== false;
+  // Never treat any uploaded image as an invalid error state
+  const isValidInterface =
+    options.sourceType === 'image' ? true : parsed.isValidInterface !== false;
+
+  const rawDesignPrinciples = Array.isArray(parsed.designPrinciples)
+    ? (parsed.designPrinciples as RawDesignPrinciple[])
+    : [];
+
+  const designPrinciples = rawDesignPrinciples
+    .map((entry) => {
+      const name = sanitizeText(entry?.name, 80);
+      const howItApplies = sanitizeText(entry?.howItApplies, 420);
+      if (!name || !howItApplies) return null;
+      return {
+        name,
+        category: sanitizeText(entry?.category, 60) || 'Design Principle',
+        howItApplies,
+        takeaway:
+          sanitizeText(entry?.takeaway, 320) ||
+          `${name} helps guide visual focus and create balanced, harmonious compositions.`,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .slice(0, 5);
+
+  const analysisMode: 'ux-audit' | 'design-principles' =
+    options.sourceType === 'image' &&
+    (parsed.analysisMode === 'design-principles' ||
+      parsed.isValidInterface === false ||
+      designPrinciples.length > 0)
+      ? 'design-principles'
+      : 'ux-audit';
+
   const pageType =
     sanitizeText(parsed.pageType, 80) || options.fallbackPageType;
   const summary =
@@ -495,16 +567,18 @@ function buildAuditResult(
   const missedCount = principles.filter((p) => p.status === 'missed').length;
   const totalCount = principles.length;
 
-  const overallScore = isValidInterface
-    ? Math.round(((followedCount + partialCount * 0.5) / totalCount) * 100)
-    : 0;
+  const overallScore =
+    isValidInterface && analysisMode === 'ux-audit'
+      ? Math.round(((followedCount + partialCount * 0.5) / totalCount) * 100)
+      : 0;
 
-  const topFixes = Array.isArray(parsed.topFixes)
-    ? parsed.topFixes
-        .map((item) => sanitizeText(item, 360))
-        .filter(Boolean)
-        .slice(0, 3)
-    : [];
+  const topFixes =
+    analysisMode === 'ux-audit' && Array.isArray(parsed.topFixes)
+      ? parsed.topFixes
+          .map((item) => sanitizeText(item, 360))
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
 
   const detectedDetails = Array.isArray(parsed.detectedDetails)
     ? parsed.detectedDetails
@@ -513,17 +587,38 @@ function buildAuditResult(
         .slice(0, 5)
     : [];
 
-  const defaultNonUiNotice =
-    options.sourceType === 'url'
-      ? 'This looks like a non-UI/UX website or a page without an inspectable interface. Please try a relevant UI/UX website link or upload a screenshot of a web or app screen instead.'
-      : 'This looks like a generic image rather than a website or app interface. Please upload a relevant UI/UX screenshot, wireframe, or product screen instead.';
+  // Fallback design principle if Gemini ever returned design-principles mode with empty array
+  const finalDesignPrinciples =
+    analysisMode === 'design-principles' && designPrinciples.length === 0
+      ? [
+          {
+            name: 'Figure–Ground',
+            category: 'Gestalt Psychology',
+            howItApplies:
+              'Your eye separates the main focal subject from the surrounding background through contrast, depth, and spacing.',
+            takeaway:
+              'Designers use Figure–Ground in both photography and UI/UX to keep primary subjects and actions unmistakable.',
+          },
+          {
+            name: 'Visual Balance',
+            category: 'Composition',
+            howItApplies:
+              'The visual weight of elements, tones, and open space creates an intentional sense of stability and framing.',
+            takeaway:
+              'Balanced proportions make interfaces, graphics, and photos feel calm and effortless to scan.',
+          },
+        ]
+      : designPrinciples;
 
-  const nonUiNotice = isValidInterface
-    ? ''
-    : sanitizeText(parsed.nonUiNotice, 320) || defaultNonUiNotice;
+  const nonUiNotice =
+    isValidInterface || options.sourceType === 'image'
+      ? ''
+      : sanitizeText(parsed.nonUiNotice, 320) ||
+        'This URL could not be fully accessed right now. Please try another public website link or upload a screenshot of the page instead.';
 
   return {
     isValidInterface,
+    analysisMode,
     pageType,
     summary,
     overallScore,
@@ -534,6 +629,7 @@ function buildAuditResult(
     principles,
     topFixes,
     detectedDetails,
+    designPrinciples: finalDesignPrinciples,
     nonUiNotice,
     sourceType: options.sourceType,
     scannedUrl: options.scannedUrl,
@@ -654,28 +750,29 @@ async function startServer() {
     ).join('\n');
 
     const promptText = [
-      'Audit this screenshot rigorously against every UX principle listed below.',
-      userContext ? `User note about the page: "${userContext}"` : '',
+      'Analyze this uploaded image carefully. NEVER reject any image or report an error—every image demonstrates real UX or visual design principles.',
+      userContext ? `User note about the image: "${userContext}"` : '',
       '',
-      'If the image IS a website, app screen, dashboard, or UI wireframe:',
-      '- Set isValidInterface to true, nonUiNotice to "", and fill detectedDetails with 3 to 5 concise facts about what the screen shows.',
+      'CASE 1 — If the image IS a website, web app, mobile UI, dashboard, or wireframe screenshot:',
+      '- Set isValidInterface to true, analysisMode to "ux-audit", nonUiNotice to "", designPrinciples to [].',
+      '- Fill detectedDetails with 3 to 5 concise facts about what the screen shows.',
       '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
       catalogLines,
       '',
-      'Be honest, grounded strictly in what is visibly shown in the image:',
+      'Be honest, grounded strictly in what is visibly shown:',
       '- "followed": clearly and consistently applied on this screen.',
       '- "partial": somewhat applied or inconsistent across sections.',
       '- "missed": clearly violated or absent where needed.',
       'Reference specific visible elements (buttons, navbar, headline, card spacing, contrast, alignment) in every observation.',
       '',
-      'If the image is NOT a UI/UX interface (e.g., generic photo, portrait, pet, nature, food, meme, product photo, document, or illustration):',
-      '- NEVER simply say "UI is not found." Always provide helpful information about what the image actually contains.',
-      '- Set isValidInterface to false.',
-      '- Set pageType to a clear friendly label (e.g., "Generic Photo · Nature", "Portrait Photo", "Product Photo", "Document Scan", "Illustration").',
-      '- Write 2 genuinely informative sentences in summary describing the subject, setting, visual composition, colors, and notable details.',
-      '- Populate detectedDetails with 3 to 5 factual observations about the image.',
-      '- Set nonUiNotice to a polite 1-sentence note explaining it is a generic/non-UI image and asking the user to upload a relevant website or app UI screenshot instead.',
-      '- Leave topFixes empty ([]).',
+      'CASE 2 — If the image is ANY other image (portrait, person, object, nature, animal, food, product photo, architecture, logo, artwork, or everyday photo):',
+      '- Set isValidInterface to true, analysisMode to "design-principles", nonUiNotice to "", topFixes to [].',
+      '- Set pageType to an engaging, accurate label (e.g., "Portrait Photography", "Nature & Composition", "Product Photography", "Logo & Brand Graphic", "Everyday Scene").',
+      '- Write 2 clear, insightful sentences in summary describing what the image shows and highlighting the standout design/composition principle visible in it.',
+      '- Populate designPrinciples with 3 to 5 genuinely relevant design, composition, photography, Gestalt, or visual principles spotted directly in the image (for example: Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Symmetry & Balance, Negative Space, Color Harmony, Focal Point / Von Restorff Effect, Contrast, Visual Rhythm, Law of Proximity, Scale & Proportion).',
+      '- For each principle in designPrinciples: write a crisp howItApplies tied specifically to what is visible in the photo (e.g., where the subject sits along the Golden Ratio spiral or thirds grid, how foreground separates from background), plus a 1-sentence takeaway explaining how designers commonly use that principle in photography, branding, or UI/UX.',
+      '- Populate detectedDetails with 3 to 4 brief factual visual observations (subject, framing, lighting, color palette).',
+      '- Leave principles as [] in CASE 2.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -684,7 +781,7 @@ async function startServer() {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are a helpful principal product designer. When given a UI/UX screenshot, perform an objective, evidence-based UX heuristic audit. When given a generic or non-UI image, describe what the image shows clearly and accurately (never just say "UI not found"), politely note that it is a generic image, and ask the user to upload a relevant UI/UX screenshot instead.',
+          'You are an insightful principal product designer and visual design educator. You NEVER reject or show errors for any uploaded image. For UI/UX screenshots, deliver an objective 18-principle UX heuristic audit. For any general photo, person, object, landscape, artwork, or logo, warmly and accurately spot the real design, composition, photography, and Gestalt principles visible inside it (such as Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Contrast, Balance, or Color Harmony) and explain how each applies.',
         input: [
           {
             type: 'image',
@@ -763,10 +860,11 @@ async function startServer() {
     ).join('\n');
 
     const promptText = [
-      `Inspect the live website at ${normalizedUrl} using the URL context tool, and audit its UX rigorously against every principle listed below.`,
+      `Inspect the live website at ${normalizedUrl} using the URL context tool, analyze its design and user experience, and identify exactly how many UX and design principles are applied on it.`,
       '',
-      'If the URL resolves to a scannable website or web app interface:',
-      '- Set isValidInterface to true, nonUiNotice to "", and fill detectedDetails with 3 to 5 concise facts about what the website does and shows.',
+      'Whenever the website can be retrieved (even simple sites, blogs, portfolios, docs, e-commerce, SaaS, or news sites):',
+      '- Set isValidInterface to true, analysisMode to "ux-audit", nonUiNotice to "", designPrinciples to [].',
+      '- Fill detectedDetails with 3 to 5 concise facts about what the website does and contains.',
       '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
       catalogLines,
       '',
@@ -777,21 +875,19 @@ async function startServer() {
       'Reference specific real elements from the page (exact nav items, headline wording, CTA labels, sections, forms, footer links) in every observation.',
       'For visual-only aspects you cannot verify from markup/content alone (like exact pixel contrast or spacing), note that plainly and evaluate based on observable structural clarity, semantic markup, and content hierarchy.',
       '',
-      'If the URL is NOT a UI/UX-based website interface (e.g., raw API/JSON endpoint, plain text file, parked domain, empty/placeholder page, pure document feed, login/paywall wall, or unreachable page):',
-      '- NEVER simply say "UI is not found." Always provide helpful information about what the link or site actually is and what you could observe about it.',
-      '- Set isValidInterface to false.',
-      '- Set pageType to a descriptive label (e.g., "Non-UI/UX Website · Parked Domain", "Raw Data / API Endpoint", "Plain Text Page", "Login-Protected Website", "Placeholder Website").',
-      '- Write 2 genuinely informative sentences in summary explaining what this URL/page is about and why a full UX audit could not be performed.',
-      '- Populate detectedDetails with 3 to 5 factual observations about the URL, domain, content, or access status.',
-      '- Set nonUiNotice to a polite 1-sentence note letting the user know it appears to be a non-UI/UX website (or lacks an inspectable interface) and asking them to share a relevant UI/UX website link or upload a screenshot instead.',
-      '- Leave topFixes empty ([]).',
+      'Only if the URL completely cannot be accessed, returns an error/block page, or requires login/paywall:',
+      '- Set isValidInterface to false, analysisMode to "ux-audit", topFixes to [], designPrinciples to [].',
+      '- Set pageType to a descriptive label (e.g., "Login-Protected Website", "Blocked / Restricted Page", "Unreachable URL").',
+      '- Write 2 helpful, factual sentences in summary explaining what this site is and why it could not be inspected live.',
+      '- Populate detectedDetails with 3 to 5 factual observations about the URL/site.',
+      '- Set nonUiNotice to a polite 1-sentence note suggesting trying another public website link or uploading a screenshot instead.',
     ].join('\n');
 
     try {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are a helpful principal product designer. When given a live UI/UX website URL, conduct an objective, evidence-based UX audit grounded in retrieved page content. When given a non-UI/UX website, generic resource, parked domain, or restricted page, always share clear, factual information about what it is (never just say "UI not found"), politely note it is not a UI/UX-based website, and ask the user to submit a relevant one or upload a screenshot instead. Never fabricate page details.',
+          'You are a helpful principal product designer. For every accessible website URL, audit its real UX and design principles thoroughly against all 18 principles and clearly identify how many are followed, partial, or missed. Only mark isValidInterface false if the page cannot be accessed at all, and still share helpful factual context about the website. Never fabricate page details.',
         input: promptText,
         tools: [{ type: 'url_context' }],
         generation_config: {

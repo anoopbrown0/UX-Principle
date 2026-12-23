@@ -917,50 +917,144 @@ export function UXScannerHome({
             </div>
           </div>
 
-          {!scanResult.isValidInterface ? (
+          {scanResult.analysisMode === 'design-principles' ? (
+            <>
+              {/* General Image Design Principles Overview */}
+              <div className="mt-8 grid gap-8 md:grid-cols-12 items-start">
+                <div className="md:col-span-5">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    aria-label="Inspect uploaded image in larger view"
+                    className="group relative block w-full overflow-hidden rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2554FF]"
+                  >
+                    {previewUrl && (
+                      <img
+                        src={previewUrl}
+                        alt={`Uploaded ${scanResult.pageType}`}
+                        className="max-h-[320px] w-full object-contain bg-zinc-50/70 dark:bg-[#111624] transition-transform duration-300 group-hover:scale-[1.02]"
+                      />
+                    )}
+                  </button>
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-slate-400">
+                    <span className="truncate">{fileName || 'Uploaded image'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      className="shrink-0 font-medium text-[#2554FF] dark:text-[#86A4FF] hover:underline"
+                    >
+                      View full size
+                    </button>
+                  </div>
+                </div>
+
+                <div className="md:col-span-7 flex flex-col">
+                  <div className="text-xs font-medium text-zinc-500 dark:text-slate-400">
+                    {scanResult.pageType}
+                  </div>
+                  <h1 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#0D0E11] dark:text-white tabular-nums">
+                    {(scanResult.designPrinciples?.length ?? 0)}{' '}
+                    {(scanResult.designPrinciples?.length ?? 0) === 1
+                      ? 'design principle'
+                      : 'design principles'}{' '}
+                    found in this image
+                  </h1>
+                  <p className="mt-4 text-sm sm:text-[15px] leading-relaxed text-zinc-600 dark:text-slate-300">
+                    {scanResult.summary}
+                  </p>
+
+                  {scanResult.detectedDetails &&
+                    scanResult.detectedDetails.length > 0 && (
+                      <div className="mt-5 border-t border-zinc-200/80 dark:border-white/10 pt-4">
+                        <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
+                          Visual observations
+                        </div>
+                        <ul className="mt-2.5 space-y-1.5 text-sm leading-relaxed text-zinc-600 dark:text-slate-300">
+                          {scanResult.detectedDetails.map((detail, idx) => (
+                            <li key={idx} className="flex items-start gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2554FF] dark:bg-[#7A9AFF]"
+                              />
+                              <span>{detail}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Design Principles Breakdown List */}
+              {scanResult.designPrinciples &&
+                scanResult.designPrinciples.length > 0 && (
+                  <div className="mt-12 border-t border-zinc-200/80 dark:border-white/10 pt-8">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
+                      Principles at work
+                    </div>
+                    <div className="mt-4 divide-y divide-zinc-200/75 dark:divide-white/10">
+                      {scanResult.designPrinciples.map((item, idx) => (
+                        <div
+                          key={`${item.name}-${idx}`}
+                          className="grid gap-3 py-6 sm:grid-cols-12 sm:gap-6 items-start"
+                        >
+                          <div className="sm:col-span-4 flex items-baseline gap-3">
+                            <span className="font-mono text-xs font-semibold text-[#2554FF] dark:text-[#86A4FF] tabular-nums">
+                              0{idx + 1}
+                            </span>
+                            <div>
+                              <h2 className="font-display text-lg font-bold tracking-[-0.02em] text-[#0D0E11] dark:text-white">
+                                {item.name}
+                              </h2>
+                              <div className="mt-0.5 font-mono text-[11px] uppercase tracking-wider text-zinc-400 dark:text-slate-500">
+                                {item.category}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="sm:col-span-8 space-y-2">
+                            <p className="text-sm sm:text-[15px] leading-relaxed text-zinc-700 dark:text-slate-200">
+                              {item.howItApplies}
+                            </p>
+                            <p className="text-xs sm:text-sm leading-relaxed text-zinc-500 dark:text-slate-400">
+                              <span className="font-semibold text-zinc-700 dark:text-slate-300">
+                                In design &amp; UX:
+                              </span>{' '}
+                              {item.takeaway}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </>
+          ) : !scanResult.isValidInterface ? (
             <div className="mx-auto mt-10 max-w-2xl">
               <div className="grid gap-8 md:grid-cols-12 items-start">
                 <div className="md:col-span-5">
-                  {scanResult.sourceType === 'url' ? (
-                    <div className="rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] p-6">
-                      <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-slate-400">
-                        <Globe
-                          className="h-4 w-4 text-[#2554FF] dark:text-[#86A4FF] shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>Website inspected</span>
-                      </div>
-                      <div className="mt-3 font-display text-lg font-bold text-[#0D0E11] dark:text-white break-words">
-                        {displayScannedHost || 'Website'}
-                      </div>
-                      {safeScannedHref && (
-                        <a
-                          href={safeScannedHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1.5 inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#2554FF] dark:text-[#86A4FF] hover:underline break-all"
-                        >
-                          <span className="truncate">{safeScannedHref}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        </a>
-                      )}
+                  <div className="rounded-2xl border border-zinc-200/90 dark:border-white/12 bg-white dark:bg-[#151B2B] p-6">
+                    <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-slate-400">
+                      <Globe
+                        className="h-4 w-4 text-[#2554FF] dark:text-[#86A4FF] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Website inspected</span>
                     </div>
-                  ) : (
-                    previewUrl && (
-                      <div>
-                        <img
-                          src={previewUrl}
-                          alt={`Uploaded ${scanResult.pageType}`}
-                          className="w-full max-h-64 rounded-2xl border border-zinc-200/90 dark:border-white/12 object-contain bg-white dark:bg-[#151B2B]"
-                        />
-                        {fileName && (
-                          <div className="mt-2 truncate text-xs text-zinc-500 dark:text-slate-400">
-                            {fileName}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  )}
+                    <div className="mt-3 font-display text-lg font-bold text-[#0D0E11] dark:text-white break-words">
+                      {displayScannedHost || 'Website'}
+                    </div>
+                    {safeScannedHref && (
+                      <a
+                        href={safeScannedHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1.5 inline-flex max-w-full items-center gap-1 font-mono text-xs text-[#2554FF] dark:text-[#86A4FF] hover:underline break-all"
+                      >
+                        <span className="truncate">{safeScannedHref}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
                 </div>
 
                 <div className="md:col-span-7 flex flex-col">
@@ -968,9 +1062,7 @@ export function UXScannerHome({
                     {scanResult.pageType}
                   </div>
                   <h2 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-[#0D0E11] dark:text-white">
-                    {scanResult.sourceType === 'url'
-                      ? 'Not a UI/UX-based website'
-                      : 'Generic image detected'}
+                    About this website
                   </h2>
 
                   <p className="mt-3 text-sm sm:text-[15px] leading-relaxed text-zinc-700 dark:text-slate-300">
@@ -981,9 +1073,7 @@ export function UXScannerHome({
                     scanResult.detectedDetails.length > 0 && (
                       <div className="mt-5 border-t border-zinc-200/80 dark:border-white/10 pt-4">
                         <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-slate-400">
-                          {scanResult.sourceType === 'url'
-                            ? 'What we found'
-                            : 'About this image'}
+                          What we found
                         </div>
                         <ul className="mt-2.5 space-y-2 text-sm leading-relaxed text-zinc-600 dark:text-slate-300">
                           {scanResult.detectedDetails.map((detail, idx) => (
@@ -999,18 +1089,11 @@ export function UXScannerHome({
                       </div>
                     )}
 
-                  <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-amber-200/80 dark:border-amber-400/25 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 text-xs sm:text-sm leading-relaxed text-amber-900 dark:text-amber-200">
-                    <AlertCircle
-                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {scanResult.nonUiNotice ||
-                        (scanResult.sourceType === 'url'
-                          ? 'This appears to be a non-UI/UX website. Please try a relevant UI/UX website link or upload a screenshot instead.'
-                          : 'This appears to be a generic image. Please upload a relevant website, app screen, or UI wireframe instead.')}
-                    </span>
-                  </div>
+                  {scanResult.nonUiNotice && (
+                    <p className="mt-5 text-xs sm:text-sm leading-relaxed text-zinc-500 dark:text-slate-400">
+                      {scanResult.nonUiNotice}
+                    </p>
+                  )}
 
                   <div className="mt-6 flex flex-wrap items-center gap-3">
                     <button
@@ -1019,7 +1102,7 @@ export function UXScannerHome({
                       className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0D0E11] dark:bg-white px-5 text-sm font-semibold text-white dark:text-[#0D0E11] hover:opacity-90 transition-opacity"
                     >
                       <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                      <span>Upload a UI screenshot</span>
+                      <span>Upload a screenshot</span>
                     </button>
                     <button
                       type="button"
