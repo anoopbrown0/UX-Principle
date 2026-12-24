@@ -7,8 +7,8 @@ export const ACCEPTED_IMAGE_TYPES = [
 
 const IMAGE_EXTENSION_RE = /\.(png|jpe?g|webp|gif|bmp|avif|svg|ico|tiff?|heic|heif)$/i;
 const MAX_RAW_FILE_BYTES = 25 * 1024 * 1024; // 25 MB pre-compression cap
-const MAX_DIMENSION_PX = 1600;
-const MAX_DIRECT_SEND_BYTES = 3.5 * 1024 * 1024;
+const MAX_DIMENSION_PX = 1280;
+const MAX_DIRECT_SEND_BYTES = 1.5 * 1024 * 1024;
 
 export interface PreparedImagePayload {
   previewDataUrl: string;
@@ -90,8 +90,8 @@ export async function prepareScreenshotForScan(
     normalizedMime as (typeof ACCEPTED_IMAGE_TYPES)[number]
   );
 
-  // Keep animated/small GIFs untouched if already under 3 MB
-  if (normalizedMime === 'image/gif' && file.size <= 3 * 1024 * 1024) {
+  // Keep animated/small GIFs untouched if already under 1.5 MB
+  if (normalizedMime === 'image/gif' && file.size <= MAX_DIRECT_SEND_BYTES) {
     const base64 = originalDataUrl.split(',')[1] ?? '';
     return {
       previewDataUrl: originalDataUrl,
@@ -107,7 +107,7 @@ export async function prepareScreenshotForScan(
   const largestSide = Math.max(naturalWidth, naturalHeight);
   const scale = largestSide > MAX_DIMENSION_PX ? MAX_DIMENSION_PX / largestSide : 1;
 
-  // Keep small crisp PNG/JPEG/WebP untouched if under 3.5 MB
+  // Keep small crisp PNG/JPEG/WebP untouched if under 1.5 MB
   if (
     isDirectSupported &&
     normalizedMime !== 'image/gif' &&
@@ -150,11 +150,11 @@ export async function prepareScreenshotForScan(
   ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
   const outputMime = 'image/jpeg';
-  let quality = 0.88;
+  let quality = 0.82;
   let compressedDataUrl = canvas.toDataURL(outputMime, quality);
 
-  // Step down quality slightly if the encoded image would still be huge
-  while (compressedDataUrl.length > 6.5 * 1024 * 1024 && quality > 0.55) {
+  // Step down quality slightly if the encoded image would still be large
+  while (compressedDataUrl.length > 4.5 * 1024 * 1024 && quality > 0.5) {
     quality -= 0.1;
     compressedDataUrl = canvas.toDataURL(outputMime, quality);
   }

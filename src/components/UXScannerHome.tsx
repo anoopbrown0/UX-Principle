@@ -31,19 +31,29 @@ type ScanSourceMode = 'image' | 'url';
 type ResultFilter = 'all' | AuditStatus;
 
 function detectWebsiteUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || /\s/.test(trimmed)) return null;
+  const cleaned = raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^[<("']+|[>)"'.,;]+$/g, '');
+  if (!cleaned) return null;
 
-  const hasScheme = /^https?:\/\//i.test(trimmed);
+  // Extract URL even if pasted inside a short mobile share snippet
+  let candidate = cleaned;
+  if (/\s/.test(cleaned)) {
+    const embedded = cleaned.match(/https?:\/\/[^\s<>"')]+/i);
+    if (!embedded) return null;
+    candidate = embedded[0].replace(/[.,;)>]+$/, '');
+  }
+
+  const hasScheme = /^https?:\/\//i.test(candidate);
   if (!hasScheme) {
-    // Require a clear domain shape like example.com or sub.example.co/path
-    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d{2,5})?(\/\S*)?$/i.test(trimmed)) {
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)(:\d{2,5})?(\/\S*)?$/i.test(candidate)) {
       return null;
     }
   }
 
   try {
-    const parsed = new URL(hasScheme ? trimmed : `https://${trimmed}`);
+    const parsed = new URL(hasScheme ? candidate : `https://${candidate}`);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
     if (!host || !host.includes('.') || host === 'localhost') return null;
@@ -51,6 +61,42 @@ function detectWebsiteUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+async function postJsonWithRetry<T extends { error?: string }>(
+  url: string,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+  retries = 1
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      });
+      const data = (await response.json().catch(() => null)) as T | null;
+      const isTransient = response.status === 502 || response.status === 503 || response.status === 504;
+      if (!response.ok && isTransient && attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+      return { ok: response.ok, status: response.status, data };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      lastError = err;
+      if (attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Network error while scanning. Please try again.');
 }
 
 function getSafeExternalUrl(raw?: string): string | null {
@@ -263,22 +309,18 @@ export function UXScannerHome({
     setPhase('scanning');
 
     try {
-      const response = await fetch('/api/scan-ux', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { ok, data } = await postJsonWithRetry<UxScanResult & { error?: string }>(
+        '/api/scan-ux',
+        {
           imageBase64: payload.imageBase64,
           mimeType: payload.mimeType,
           context: detectWebsiteUrl(query) ? undefined : query.trim() || undefined,
-        }),
-        signal: controller.signal,
-      });
+        },
+        controller.signal,
+        1
+      );
 
-      const data = (await response.json().catch(() => null)) as
-        | (UxScanResult & { error?: string })
-        | null;
-
-      if (!response.ok || !data) {
+      if (!ok || !data) {
         throw new Error(
           data?.error || 'Could not complete the UX scan. Please try again.'
         );
@@ -337,15 +379,8 @@ export function UXScannerHome({
     setPhase('scanning');
 
     try {
-      // Step 1: Capture the webpage's live home screen screenshot first
-      const captureRes = await fetch('/api/capture-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: normalized }),
-        signal: controller.signal,
-      });
-
-      const captureData = (await captureRes.json().catch(() => null)) as {
+      // Step 1: Try capturing the webpage's live home screen screenshot first (non-fatal fallback)
+      interface CaptureUrlResponse {
         captured?: boolean;
         scannedUrl?: string;
         pageTitle?: string;
@@ -353,16 +388,27 @@ export function UXScannerHome({
         imageBase64?: string;
         screenshotDataUrl?: string;
         error?: string;
-      } | null;
+      }
+      let captureData: CaptureUrlResponse | null = null;
 
-      if (!captureRes.ok) {
-        throw new Error(
-          captureData?.error || 'Could not capture this website URL. Please try again.'
-        );
+      try {
+        const captureRes = await fetch('/api/capture-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: normalized }),
+          signal: controller.signal,
+        });
+        if (captureRes.ok) {
+          captureData = (await captureRes.json().catch(() => null)) as CaptureUrlResponse | null;
+        }
+      } catch (capErr) {
+        if ((capErr as Error)?.name === 'AbortError') throw capErr;
+        captureData = null;
       }
 
       if (
-        captureData?.captured &&
+        captureData &&
+        captureData.captured &&
         captureData.imageBase64 &&
         captureData.mimeType &&
         captureData.screenshotDataUrl
@@ -372,54 +418,40 @@ export function UXScannerHome({
         setPreviewUrl(captureData.screenshotDataUrl);
 
         // Step 2: Analyze the real captured home screen screenshot for UI/UX principles
-        const auditRes = await fetch('/api/scan-ux', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const { ok: auditOk, data: auditData } = await postJsonWithRetry<
+          UxScanResult & { error?: string }
+        >(
+          '/api/scan-ux',
+          {
             imageBase64: captureData.imageBase64,
             mimeType: captureData.mimeType,
             context: `Live website home screen screenshot from ${effectiveUrl}${captureData.pageTitle ? ` (title: ${captureData.pageTitle})` : ''}. Audit this webpage UI against all 18 UX principles.`,
-          }),
-          signal: controller.signal,
-        });
+          },
+          controller.signal,
+          1
+        );
 
-        const auditData = (await auditRes.json().catch(() => null)) as
-          | (UxScanResult & { error?: string })
-          | null;
-
-        if (!auditRes.ok || !auditData) {
-          throw new Error(
-            auditData?.error || 'Could not analyze the captured home screen screenshot. Please try again.'
-          );
+        if (auditOk && auditData && !auditData.error) {
+          setScanResult({
+            ...auditData,
+            sourceType: 'url',
+            scannedUrl: effectiveUrl,
+            screenshotDataUrl: captureData.screenshotDataUrl,
+          });
+          setPhase('done');
+          return;
         }
-
-        if (auditData.error) {
-          throw new Error(auditData.error);
-        }
-
-        setScanResult({
-          ...auditData,
-          sourceType: 'url',
-          scannedUrl: effectiveUrl,
-          screenshotDataUrl: captureData.screenshotDataUrl,
-        });
-        setPhase('done');
-        return;
       }
 
-      // Fallback when headless screenshot capture is unavailable or blocked
-      const response = await fetch('/api/scan-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: normalized }),
-        signal: controller.signal,
-      });
+      // Fallback when headless screenshot capture or image audit is unavailable/blocked
+      const { ok, data } = await postJsonWithRetry<UxScanResult & { error?: string }>(
+        '/api/scan-url',
+        { url: normalized },
+        controller.signal,
+        1
+      );
 
-      const data = (await response.json().catch(() => null)) as
-        | (UxScanResult & { error?: string })
-        | null;
-
-      if (!response.ok || !data) {
+      if (!ok || !data) {
         throw new Error(
           data?.error || 'Could not scan this website URL. Please try again.'
         );
@@ -429,7 +461,12 @@ export function UXScannerHome({
         throw new Error(data.error);
       }
 
-      setScanResult(data);
+      setScanResult({
+        ...data,
+        ...(captureData?.screenshotDataUrl && !data.screenshotDataUrl
+          ? { screenshotDataUrl: captureData.screenshotDataUrl }
+          : {}),
+      });
       setPhase('done');
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {

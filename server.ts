@@ -418,7 +418,12 @@ async function validatePublicWebsiteUrl(
   if (typeof rawInput !== 'string') {
     return { ok: false, error: 'Please enter a valid website URL.' };
   }
-  const trimmed = rawInput.trim();
+  const cleaned = rawInput
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^[<("']+|[>)"'.,;]+$/g, '');
+
+  const trimmed = cleaned;
   if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed)) {
     return { ok: false, error: 'Please enter a valid website URL (e.g., stripe.com or https://example.com).' };
   }
@@ -460,7 +465,7 @@ async function validatePublicWebsiteUrl(
 
   const labels = hostname.split('.');
   const tld = labels[labels.length - 1] ?? '';
-  if (labels.length < 2 || !/^[a-z]{2,}$/.test(tld)) {
+  if (labels.length < 2 || !/^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/i.test(tld)) {
     return { ok: false, error: 'Please enter a complete public domain (e.g., linear.app or https://airbnb.com).' };
   }
 
@@ -473,7 +478,7 @@ async function validatePublicWebsiteUrl(
       };
     }
   } catch {
-    // Allow Gemini url_context to handle transient local DNS limits only if hostname syntax is clearly public
+    // Allow downstream fetch / url_context to handle transient local DNS limits when syntax is clearly public
   }
 
   return {
@@ -483,7 +488,7 @@ async function validatePublicWebsiteUrl(
   };
 }
 
-const MAX_CONCURRENT_SCREENSHOTS = 2;
+const MAX_CONCURRENT_SCREENSHOTS = 3;
 const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
 let activeScreenshots = 0;
 
@@ -551,6 +556,11 @@ interface CapturedScreenshot {
 async function captureWebpageScreenshot(
   targetUrl: string
 ): Promise<CapturedScreenshot | null> {
+  // Brief wait if screenshot slots are busy with concurrent users
+  const waitDeadline = Date.now() + 4000;
+  while (activeScreenshots >= MAX_CONCURRENT_SCREENSHOTS && Date.now() < waitDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   if (activeScreenshots >= MAX_CONCURRENT_SCREENSHOTS) {
     return null;
   }
@@ -697,6 +707,249 @@ async function captureWebpageScreenshot(
       await browser.close().catch(() => {});
     }
   }
+}
+
+interface PageHtmlSnapshot {
+  finalUrl: string;
+  title: string;
+  description: string;
+  hasViewportMeta: boolean;
+  headings: string[];
+  navLabels: string[];
+  ctaLabels: string[];
+  formCount: number;
+  imageCount: number;
+  imagesWithAlt: number;
+  excerpt: string;
+}
+
+function stripTagsToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractMatches(html: string, re: RegExp, maxItems: number, maxLen: number): string[] {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(html)) !== null && results.length < maxItems) {
+    const text = sanitizeText(stripTagsToText(match[1] ?? ''), maxLen);
+    if (text && text.length >= 2 && !seen.has(text.toLowerCase())) {
+      seen.add(text.toLowerCase());
+      results.push(text);
+    }
+  }
+  return results;
+}
+
+async function fetchPageHtmlSnapshot(targetUrl: string): Promise<PageHtmlSnapshot | null> {
+  let currentUrl = targetUrl;
+  const maxRedirects = 4;
+
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      const check = await validatePublicWebsiteUrl(currentUrl);
+      if (!check.ok) return null;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      let response: Response;
+      try {
+        response = await fetch(check.normalizedUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (compatible; UXPrincipleScanner/1.0; +https://uxprinciple.com)',
+            Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === maxRedirects) return null;
+        currentUrl = new URL(location, check.normalizedUrl).toString();
+        continue;
+      }
+
+      if (!response.ok) return null;
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!contentType.includes('text/html') && !contentType.includes('xhtml')) {
+        return null;
+      }
+
+      const rawText = await response.text();
+      const html = rawText.slice(0, 512_000);
+      if (html.length < 150) return null;
+
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = sanitizeText(stripTagsToText(titleMatch?.[1] ?? ''), 120);
+
+      const descMatch =
+        html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i) ??
+        html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*name=["']description["']/i) ??
+        html.match(/<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']+)["']/i);
+      const description = sanitizeText(stripTagsToText(descMatch?.[1] ?? ''), 260);
+
+      const hasViewportMeta = /<meta[^>]*name=["']viewport["']/i.test(html);
+      const headings = extractMatches(html, /<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi, 8, 120);
+
+      const navBlock = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/i)?.[1] ?? '';
+      const navLabels = navBlock
+        ? extractMatches(navBlock, /<a[^>]*>([\s\S]*?)<\/a>/gi, 10, 40)
+        : [];
+
+      const ctaLabels = extractMatches(
+        html,
+        /<(?:button|a)[^>]*class=["'][^"']*(?:btn|button|cta|primary)[^"']*["'][^>]*>([\s\S]*?)<\/(?:button|a)>/gi,
+        8,
+        50
+      );
+      const fallbackButtons =
+        ctaLabels.length > 0
+          ? ctaLabels
+          : extractMatches(html, /<button[^>]*>([\s\S]*?)<\/button>/gi, 8, 50);
+
+      const formCount = (html.match(/<form\b/gi) ?? []).length;
+      const imgTags = html.match(/<img\b[^>]*>/gi) ?? [];
+      const imagesWithAlt = imgTags.filter((tag) =>
+        /\balt=["'][^"']+["']/i.test(tag)
+      ).length;
+
+      const excerpt = sanitizeText(stripTagsToText(html), 1800);
+      if (!title && headings.length === 0 && excerpt.length < 80) {
+        return null;
+      }
+
+      return {
+        finalUrl: check.normalizedUrl,
+        title,
+        description,
+        hasViewportMeta,
+        headings,
+        navLabels,
+        ctaLabels: fallbackButtons,
+        formCount,
+        imageCount: imgTags.length,
+        imagesWithAlt,
+        excerpt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`${label} timed out after ${timeoutMs}ms`);
+          (err as { status?: number }).status = 504;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runGeminiAuditWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    systemInstruction: string;
+    input: Parameters<typeof ai.interactions.create>[0]['input'];
+    tools?: Parameters<typeof ai.interactions.create>[0]['tools'];
+  }
+): Promise<RawScanResponse> {
+  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
+    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 15000 },
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 15000 },
+    { model: 'gemini-helium', thinkingLevel: 'low', timeoutMs: 20000 },
+  ];
+
+  let lastErr: unknown = new Error('Scan could not be completed');
+
+  for (let i = 0; i < attempts.length; i += 1) {
+    const attempt = attempts[i];
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: attempt.model,
+          system_instruction: params.systemInstruction,
+          input: params.input,
+          ...(params.tools ? { tools: params.tools } : {}),
+          generation_config: {
+            thinking_level: attempt.thinkingLevel,
+          },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: AUDIT_RESPONSE_SCHEMA,
+          },
+          store: false,
+        }),
+        attempt.timeoutMs,
+        `${attempt.model} (${attempt.thinkingLevel})`
+      );
+
+      const rawOutput = interaction.output_text?.trim();
+      if (!rawOutput) {
+        const emptyErr = new Error('Empty model response');
+        (emptyErr as { status?: number }).status = 502;
+        throw emptyErr;
+      }
+
+      try {
+        return JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
+      } catch {
+        const parseErr = new Error('Unparseable model JSON response');
+        (parseErr as { status?: number }).status = 502;
+        throw parseErr;
+      }
+    } catch (err) {
+      lastErr = err;
+      const errObj = err as { status?: number; code?: number; message?: string };
+      const code = errObj?.status ?? errObj?.code ?? 500;
+      const msg = typeof errObj?.message === 'string' ? errObj.message : '';
+      const isAuthFatal =
+        code === 401 ||
+        code === 403 ||
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED');
+      if (isAuthFatal) {
+        throw err;
+      }
+      if (i < attempts.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
+      }
+    }
+  }
+
+  throw lastErr;
 }
 
 function buildAuditResult(
@@ -903,7 +1156,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -936,10 +1189,9 @@ async function startServer() {
       return;
     }
 
-    const strippedBase64 = rawBase64.replace(
-      /^data:image\/[a-zA-Z0-9.+_-]+;base64,/,
-      ''
-    );
+    const strippedBase64 = rawBase64
+      .replace(/^data:image\/[a-zA-Z0-9.+_-]+;base64,/, '')
+      .replace(/\s+/g, '');
     if (
       !strippedBase64 ||
       strippedBase64.length < 32 ||
@@ -1001,10 +1253,9 @@ async function startServer() {
       .filter(Boolean)
       .join('\n');
 
-    const runAttempt = async (): Promise<RawScanResponse> => {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
+    try {
+      const parsed = await runGeminiAuditWithFallback(ai, {
+        systemInstruction:
           'You are an insightful principal product designer and visual design educator. You NEVER reject or show errors for any uploaded image. For UI/UX screenshots, deliver an objective 18-principle UX heuristic audit. For any general photo, person, object, landscape, artwork, or logo, warmly and accurately spot the real UX, design, composition, photography, and Gestalt principles visible inside it (such as Golden Ratio, Rule of Thirds, Figure–Ground, Leading Lines, Contrast, Visual Hierarchy, Balance, Law of Proximity, or Color Harmony) and explain clearly how each applies.',
         input: [
           {
@@ -1017,47 +1268,7 @@ async function startServer() {
             text: promptText,
           },
         ],
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: AUDIT_RESPONSE_SCHEMA,
-        },
-        store: false,
       });
-
-      const rawOutput = interaction.output_text?.trim();
-      if (!rawOutput) {
-        const emptyErr = new Error('Empty model response');
-        (emptyErr as { status?: number }).status = 502;
-        throw emptyErr;
-      }
-
-      try {
-        return JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
-      } catch {
-        const parseErr = new Error('Unparseable model JSON response');
-        (parseErr as { status?: number }).status = 502;
-        throw parseErr;
-      }
-    };
-
-    try {
-      let parsed: RawScanResponse;
-      try {
-        parsed = await runAttempt();
-      } catch (firstErr) {
-        const code =
-          (firstErr as { status?: number; code?: number })?.status ??
-          (firstErr as { status?: number; code?: number })?.code ??
-          500;
-        const isNonRetryable = code === 400 || code === 401 || code === 403 || code === 429;
-        if (isNonRetryable) throw firstErr;
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        parsed = await runAttempt();
-      }
 
       res.json(
         buildAuditResult(parsed, {
@@ -1147,10 +1358,9 @@ async function startServer() {
         'Reference specific visible elements (navbar links, hero headline, CTA button labels, typography, colors, spacing, cards, contrast, imagery) in every observation, and provide a concise actionable tip in recommendation whenever status is partial or missed.',
       ].join('\n');
 
-      const runScreenshotAudit = async (): Promise<RawScanResponse> => {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          system_instruction:
+      try {
+        const parsed = await runGeminiAuditWithFallback(ai, {
+          systemInstruction:
             'You are a principal product designer reviewing a live screenshot of a website home screen. Ground every observation strictly in what is visibly shown in the screenshot, evaluate all 18 UX principles accurately, and explain each principle clearly in plain language. Never fabricate unseen elements.',
           input: [
             {
@@ -1163,47 +1373,7 @@ async function startServer() {
               text: screenshotPromptText,
             },
           ],
-          generation_config: {
-            thinking_level: 'low',
-          },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: AUDIT_RESPONSE_SCHEMA,
-          },
-          store: false,
         });
-
-        const rawOutput = interaction.output_text?.trim();
-        if (!rawOutput) {
-          const emptyErr = new Error('Empty model response');
-          (emptyErr as { status?: number }).status = 502;
-          throw emptyErr;
-        }
-
-        try {
-          return JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
-        } catch {
-          const parseErr = new Error('Unparseable model JSON response');
-          (parseErr as { status?: number }).status = 502;
-          throw parseErr;
-        }
-      };
-
-      try {
-        let parsed: RawScanResponse;
-        try {
-          parsed = await runScreenshotAudit();
-        } catch (firstErr) {
-          const code =
-            (firstErr as { status?: number; code?: number })?.status ??
-            (firstErr as { status?: number; code?: number })?.code ??
-            500;
-          const isNonRetryable = code === 400 || code === 401 || code === 403 || code === 429;
-          if (isNonRetryable) throw firstErr;
-          await new Promise((resolve) => setTimeout(resolve, 600));
-          parsed = await runScreenshotAudit();
-        }
 
         res.json(
           buildAuditResult(parsed, {
@@ -1222,7 +1392,55 @@ async function startServer() {
       }
     }
 
-    // Fallback when headless capture is blocked or unavailable: use url_context
+    // Step 2: Fast SSRF-safe HTML snapshot (works reliably in cloud environments without headless Chromium)
+    const snapshot = await fetchPageHtmlSnapshot(normalizedUrl);
+    if (snapshot) {
+      const snapshotPromptText = [
+        `Evaluate the live website ${snapshot.finalUrl} using this real extracted page snapshot:`,
+        snapshot.title ? `Title: ${snapshot.title}` : '',
+        snapshot.description ? `Meta description: ${snapshot.description}` : '',
+        `Responsive viewport meta tag present: ${snapshot.hasViewportMeta ? 'Yes' : 'No'}`,
+        snapshot.headings.length ? `Main headings: ${snapshot.headings.join(' | ')}` : '',
+        snapshot.navLabels.length ? `Navigation items: ${snapshot.navLabels.join(', ')}` : '',
+        snapshot.ctaLabels.length ? `Buttons / CTAs: ${snapshot.ctaLabels.join(', ')}` : '',
+        `Forms detected: ${snapshot.formCount}`,
+        `Images detected: ${snapshot.imageCount} (${snapshot.imagesWithAlt} with alt text)`,
+        snapshot.excerpt ? `Visible text excerpt: ${snapshot.excerpt}` : '',
+        '',
+        'Audit this webpage honestly against ALL 18 UX & design principles below:',
+        '- Set isValidInterface to true, analysisMode to "ux-audit", nonUiNotice to "", designPrinciples to [].',
+        '- Fill detectedDetails with 3 to 5 concise facts about what the website offers and how it is structured.',
+        '- Return an entry for EVERY single ID in this list (all 18 IDs, no omissions, no invented IDs):',
+        catalogLines,
+        'Reference the actual title, headings, navigation items, buttons, forms, viewport tag, and alt-text coverage in your observations. For purely visual properties not present in HTML (like exact pixel spacing or color contrast), note that clearly.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        const parsed = await runGeminiAuditWithFallback(ai, {
+          systemInstruction:
+            'You are a helpful principal product designer auditing a live webpage from its extracted HTML content and structure. Evaluate all 18 UX principles honestly and explain each clearly in plain language. Never fabricate unseen elements.',
+          input: snapshotPromptText,
+        });
+
+        res.json(
+          buildAuditResult(parsed, {
+            sourceType: 'url',
+            scannedUrl: snapshot.finalUrl,
+            fallbackPageType: 'Website Home Page',
+            fallbackSummary: `Live audit of ${hostname} explaining the UI/UX principles applied across its headings, navigation, copy, and structure.`,
+          })
+        );
+        return;
+      } catch (err) {
+        const { status, message } = extractErrorDetails(err);
+        res.status(status).json({ error: message });
+        return;
+      }
+    }
+
+    // Step 3: Final fallback using Gemini url_context
     const promptText = [
       `Inspect the live website at ${normalizedUrl} using the URL context tool, analyze its design and user experience, and identify exactly how many UX and design principles are applied on it.`,
       '',
@@ -1248,41 +1466,12 @@ async function startServer() {
     ].join('\n');
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction:
+      const parsed = await runGeminiAuditWithFallback(ai, {
+        systemInstruction:
           'You are a helpful principal product designer. For every accessible website URL, audit its real UX and design principles thoroughly against all 18 principles and clearly identify how many are followed, partial, or missed. Only mark isValidInterface false if the page cannot be accessed at all, and still share helpful factual context about the website. Never fabricate page details.',
         input: promptText,
         tools: [{ type: 'url_context' }],
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: AUDIT_RESPONSE_SCHEMA,
-        },
-        store: false,
       });
-
-      const rawOutput = interaction.output_text?.trim();
-      if (!rawOutput) {
-        res.status(502).json({
-          error: `Could not retrieve or analyze ${hostname}. You can upload a screenshot of the page instead.`,
-        });
-        return;
-      }
-
-      let parsed: RawScanResponse;
-      try {
-        parsed = JSON.parse(extractJsonObject(rawOutput)) as RawScanResponse;
-      } catch {
-        res.status(502).json({
-          error:
-            'The website analysis response could not be parsed. Please try again or upload a screenshot.',
-        });
-        return;
-      }
 
       res.json(
         buildAuditResult(parsed, {
