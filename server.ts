@@ -19,7 +19,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/gif',
 ]);
 
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024; // 6 MB decoded
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB decoded
 
 type AuditKind = 'pillar' | 'law';
 type AuditStatus = 'followed' | 'partial' | 'missed';
@@ -183,33 +183,21 @@ const CATALOG_MAP = new Map<string, AuditPrincipleDef>(
   AUDIT_CATALOG.map((item) => [item.id, item])
 );
 
-function hasMatchingImageMagicBytes(buf: Buffer, mimeType: string): boolean {
-  if (buf.length < 12) return false;
-  switch (mimeType) {
-    case 'image/png':
-      return (
-        buf[0] === 0x89 &&
-        buf[1] === 0x50 &&
-        buf[2] === 0x4e &&
-        buf[3] === 0x47
-      );
-    case 'image/jpeg':
-      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-    case 'image/gif':
-      return (
-        buf[0] === 0x47 &&
-        buf[1] === 0x49 &&
-        buf[2] === 0x46 &&
-        buf[3] === 0x38
-      );
-    case 'image/webp':
-      return (
-        buf.toString('ascii', 0, 4) === 'RIFF' &&
-        buf.toString('ascii', 8, 12) === 'WEBP'
-      );
-    default:
-      return false;
+function detectMimeFromMagicBytes(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png';
   }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return 'image/gif';
+  }
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
 }
 
 function sanitizeText(value: unknown, maxLen: number): string {
@@ -877,6 +865,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 }
 
+const modelCooldownUntil = new Map<string, number>();
+
 async function runGeminiAuditWithFallback(
   ai: GoogleGenAI,
   params: {
@@ -885,11 +875,19 @@ async function runGeminiAuditWithFallback(
     tools?: Parameters<typeof ai.interactions.create>[0]['tools'];
   }
 ): Promise<RawScanResponse> {
-  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
-    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 15000 },
-    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 15000 },
-    { model: 'gemini-helium', thinkingLevel: 'low', timeoutMs: 20000 },
+  // Prioritize gemini-3.5-flash-lite (high free-tier quota & fast structured output)
+  // and skip any model currently in a 429 rate-limit cooldown window so scans never stall.
+  const allAttempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 28000 },
+    { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 20000 },
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 28000 },
   ];
+
+  const now = Date.now();
+  const activeAttempts = allAttempts.filter(
+    (attempt) => (modelCooldownUntil.get(attempt.model) ?? 0) <= now
+  );
+  const attempts = activeAttempts.length > 0 ? activeAttempts : [allAttempts[0]];
 
   let lastErr: unknown = new Error('Scan could not be completed');
 
@@ -943,8 +941,15 @@ async function runGeminiAuditWithFallback(
       if (isAuthFatal) {
         throw err;
       }
+      if (code === 429 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('Rate limit exceeded')) {
+        const isDailyLimit = /per day|free tier|daily/i.test(msg);
+        modelCooldownUntil.set(
+          attempt.model,
+          Date.now() + (isDailyLimit ? 30 * 60 * 1000 : 2 * 60 * 1000)
+        );
+      }
       if (i < attempts.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
+        await new Promise((resolve) => setTimeout(resolve, 350));
       }
     }
   }
@@ -1178,16 +1183,8 @@ async function startServer() {
       context?: unknown;
     } | null;
 
-    const rawMime = typeof body?.mimeType === 'string' ? body.mimeType.trim() : '';
     const rawBase64 =
       typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
-
-    if (!ALLOWED_MIME_TYPES.has(rawMime)) {
-      res.status(400).json({
-        error: 'Please upload a PNG, JPEG, WebP, or GIF image screenshot.',
-      });
-      return;
-    }
 
     const strippedBase64 = rawBase64
       .replace(/^data:image\/[a-zA-Z0-9.+_-]+;base64,/, '')
@@ -1198,7 +1195,7 @@ async function startServer() {
       !/^[A-Za-z0-9+/=]+$/.test(strippedBase64)
     ) {
       res.status(400).json({
-        error: 'The uploaded image data is invalid. Please choose another screenshot.',
+        error: 'The uploaded image data is invalid. Please choose another image.',
       });
       return;
     }
@@ -1206,15 +1203,16 @@ async function startServer() {
     const imageBuffer = Buffer.from(strippedBase64, 'base64');
     if (imageBuffer.length === 0 || imageBuffer.length > MAX_IMAGE_BYTES) {
       res.status(400).json({
-        error: 'Please upload a screenshot smaller than 6 MB.',
+        error: 'Please upload an image smaller than 8 MB.',
       });
       return;
     }
 
-    if (!hasMatchingImageMagicBytes(imageBuffer, rawMime)) {
+    // Auto-detect real image MIME from file header so renamed/mismatched files always scan cleanly
+    const detectedMime = detectMimeFromMagicBytes(imageBuffer);
+    if (!detectedMime || !ALLOWED_MIME_TYPES.has(detectedMime)) {
       res.status(400).json({
-        error:
-          'The file contents do not match the selected image format. Please upload a valid screenshot.',
+        error: 'Please upload a PNG, JPEG, WebP, or GIF image.',
       });
       return;
     }
@@ -1260,7 +1258,7 @@ async function startServer() {
         input: [
           {
             type: 'image',
-            mime_type: rawMime,
+            mime_type: detectedMime,
             data: strippedBase64,
           },
           {
